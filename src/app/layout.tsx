@@ -15,9 +15,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Party Game Hub · Christmas Dinner Edition",
+  title: "Party Game Hub",
   description:
-    "เว็บแอปพลิเคชันรวม 4 เกมปาร์ตี้สำหรับเล่นกับเพื่อนผ่านมือถือในงานเลี้ยง",
+    "Game",
 };
 
 export const viewport: Viewport = {
