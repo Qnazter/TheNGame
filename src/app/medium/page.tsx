@@ -219,7 +219,7 @@ function MediumGame() {
             return (
               <div
                 key={team.id}
-                className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm transition-all ${
+                className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm transition-colors ${
                   isActive
                     ? "border-rose-500/60 bg-rose-600/20 text-zinc-50 font-semibold"
                     : "border-white/10 bg-white/[0.04] text-zinc-300"

@@ -285,7 +285,7 @@ function GuessTheWordGame() {
                     <button
                       key={cat.id}
                       onClick={() => setSelectedCategoryId(cat.id)}
-                      className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-all active:scale-[0.98] cursor-pointer ${
+                      className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-transform active:scale-[0.98] cursor-pointer ${
                         isSelected
                           ? "border-rose-500/60 bg-rose-600/15 shadow-lg shadow-rose-950/20"
                           : "border-white/10 bg-white/[0.04] hover:bg-white/[0.07]"
@@ -333,7 +333,7 @@ function GuessTheWordGame() {
                     <button
                       key={opt.seconds}
                       onClick={() => selectPreset(opt.seconds)}
-                      className={`h-10 rounded-xl border text-xs font-semibold transition-all active:scale-95 cursor-pointer ${
+                      className={`h-10 rounded-xl border text-xs font-semibold transition-transform active:scale-95 cursor-pointer ${
                         isSelected
                           ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-300"
                           : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]"
@@ -477,7 +477,7 @@ function GuessTheWordGame() {
             {durationSeconds > 0 && (
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
                 <div
-                  className={`h-full transition-all duration-1000 ease-linear ${
+                  className={`h-full transition-[width] duration-1000 ease-linear ${
                     timeLeft <= 10 ? "bg-rose-500" : "bg-emerald-500"
                   }`}
                   style={{ width: `${progressPct}%` }}
@@ -595,7 +595,7 @@ function GuessTheWordGame() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 p-4 sm:items-center"
           >
             <motion.div
               initial={{ y: 40, opacity: 0 }}

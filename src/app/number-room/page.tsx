@@ -335,7 +335,7 @@ function NumberRoomInner() {
                   setMode("host");
                   setError(null);
                 }}
-                className={`h-11 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+                className={`h-11 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
                   mode === "host"
                     ? "bg-emerald-500 text-zinc-950 shadow"
                     : "text-zinc-400 hover:text-zinc-200"
@@ -348,7 +348,7 @@ function NumberRoomInner() {
                   setMode("join");
                   setError(null);
                 }}
-                className={`h-11 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+                className={`h-11 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
                   mode === "join"
                     ? "bg-rose-600 text-white shadow"
                     : "text-zinc-400 hover:text-zinc-200"

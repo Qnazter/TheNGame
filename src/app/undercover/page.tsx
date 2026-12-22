@@ -863,7 +863,7 @@ function UndercoverGame() {
                   <button
                     key={p.id}
                     onClick={() => toggleEliminate(p.id)}
-                    className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3.5 text-left transition-all active:scale-[0.98] cursor-pointer ${
+                    className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3.5 text-left transition-transform active:scale-[0.98] cursor-pointer ${
                       p.eliminated
                         ? "border-rose-500/30 bg-rose-950/30 text-zinc-400"
                         : "border-white/10 bg-white/[0.04] text-zinc-100 hover:bg-white/[0.07]"
@@ -1007,7 +1007,7 @@ function UndercoverGame() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 p-4 sm:items-center"
           >
             <motion.div
               initial={{ y: 40, opacity: 0 }}

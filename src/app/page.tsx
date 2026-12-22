@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "framer-motion";
 import {
   ArrowUpRight,
   EyeOff,
@@ -77,12 +76,7 @@ export default function HomePage() {
     <main className="flex flex-1 flex-col justify-between gap-6 py-2">
       <div>
         {/* Festive Minimal Header */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
-          className="mb-6 space-y-3"
-        >
+        <div className="mb-6 space-y-3">
           <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/25 bg-rose-500/10 px-3 py-1 text-xs font-medium text-rose-300">
             <Sparkles className="h-3.5 w-3.5" />
             <span>Christmas Dinner Edition</span>
@@ -95,24 +89,19 @@ export default function HomePage() {
               ใครชนะได้ล้านนึง
             </p>
           </div>
-        </motion.div>
+        </div>
 
         {/* Bento Grid */}
         <div className="grid grid-cols-1 gap-3.5">
-          {games.map((game, index) => {
+          {games.map((game) => {
             const Icon = game.icon;
             const ModeIcon = game.modeIcon;
             return (
-              <motion.div
+              <Link
                 key={game.id}
-                initial={{ opacity: 0, y: 14 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.3, delay: 0.05 * (index + 1) }}
+                href={game.href}
+                className={`group relative block overflow-hidden rounded-3xl border bg-zinc-900/75 bg-gradient-to-br p-5 transition-[transform,border-color] duration-150 active:scale-[0.98] hover:border-white/25 ${game.accentClass}`}
               >
-                <Link
-                  href={game.href}
-                  className={`group relative block overflow-hidden rounded-3xl border bg-gradient-to-br p-5 backdrop-blur-md transition-all duration-150 active:scale-[0.98] hover:border-white/25 ${game.accentClass}`}
-                >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3.5">
                       <div
@@ -149,8 +138,7 @@ export default function HomePage() {
                   <p className="mt-3.5 text-sm leading-relaxed text-zinc-300/90">
                     {game.description}
                   </p>
-                </Link>
-              </motion.div>
+              </Link>
             );
           })}
         </div>

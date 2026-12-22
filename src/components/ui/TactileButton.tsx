@@ -43,7 +43,7 @@ export function TactileButton({
     <button
       disabled={disabled}
       className={cn(
-        "inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-40 cursor-pointer select-none",
+        "inline-flex items-center justify-center gap-2 font-medium transition-transform duration-150 active:scale-95 disabled:pointer-events-none disabled:opacity-40 cursor-pointer select-none",
         variantClasses[variant],
         sizeClasses[size],
         className
