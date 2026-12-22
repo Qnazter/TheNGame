@@ -139,6 +139,9 @@ function UndercoverGame() {
   );
   const [nameInput, setNameInput] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
+  const [customCivilian, setCustomCivilian] = useState("");
+  const [customUndercover, setCustomUndercover] = useState("");
+  const [hideCustomInputs, setHideCustomInputs] = useState(false);
   const [showTemplateSave, setShowTemplateSave] = useState(false);
   const [templateNameInput, setTemplateNameInput] = useState("");
   const [undercoverCount, setUndercoverCount] = useState(1);
@@ -288,14 +291,36 @@ function UndercoverGame() {
     (f) => !playerNames.includes(f)
   );
 
-  const startGame = () => {
-    if (playerNames.length < 3 || pairs.length === 0) return;
+  const hasCustomCivilian = customCivilian.trim().length > 0;
+  const hasCustomUndercover = customUndercover.trim().length > 0;
+  const isCustomPairReady = hasCustomCivilian && hasCustomUndercover;
+  const isCustomPairIncomplete =
+    (hasCustomCivilian || hasCustomUndercover) && !isCustomPairReady;
 
-    const chosenPair = pairs[Math.floor(Math.random() * pairs.length)];
-    // Randomly swap which word is civilian vs undercover for replayability
-    const swap = Math.random() < 0.5;
-    const civilianWord = swap ? chosenPair.undercover : chosenPair.civilian;
-    const undercoverWord = swap ? chosenPair.civilian : chosenPair.undercover;
+  const startGame = () => {
+    if (playerNames.length < 3 || isCustomPairIncomplete) return;
+    if (!isCustomPairReady && pairs.length === 0) return;
+
+    let chosenPair: UndercoverPair;
+    let civilianWord: string;
+    let undercoverWord: string;
+
+    if (isCustomPairReady) {
+      civilianWord = customCivilian.trim();
+      undercoverWord = customUndercover.trim();
+      chosenPair = {
+        id: "custom",
+        civilian: civilianWord,
+        undercover: undercoverWord,
+        category: "กำหนดเอง",
+      };
+    } else {
+      chosenPair = pairs[Math.floor(Math.random() * pairs.length)];
+      // Randomly swap which word is civilian vs undercover for replayability
+      const swap = Math.random() < 0.5;
+      civilianWord = swap ? chosenPair.undercover : chosenPair.civilian;
+      undercoverWord = swap ? chosenPair.civilian : chosenPair.undercover;
+    }
 
     const actualUcCount = displayedUndercoverCount;
     const includeMrWhite = mrWhiteActive;
@@ -661,17 +686,93 @@ function UndercoverGame() {
                 </button>
               </div>
             </GlassCard>
+
+            {/* Custom Word Pair (No Random) */}
+            <GlassCard className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  ใส่คู่คำเอง (ไม่ต้องสุ่ม)
+                </span>
+                <div className="flex items-center gap-2">
+                  {(hasCustomCivilian || hasCustomUndercover) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCustomCivilian("");
+                        setCustomUndercover("");
+                      }}
+                      className="text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                    >
+                      ล้างคำ
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setHideCustomInputs((v) => !v)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/5 text-zinc-300 cursor-pointer"
+                    aria-label={hideCustomInputs ? "แสดงคำที่พิมพ์" : "ซ่อนคำที่พิมพ์"}
+                  >
+                    {hideCustomInputs ? (
+                      <Eye className="h-3.5 w-3.5" />
+                    ) : (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-[#86EFAC]">
+                    คำ Civilian
+                  </label>
+                  <input
+                    type={hideCustomInputs ? "password" : "text"}
+                    value={customCivilian}
+                    onChange={(e) => setCustomCivilian(e.target.value)}
+                    placeholder="คนส่วนใหญ่..."
+                    className="h-11 w-full rounded-2xl border border-white/12 bg-white/5 px-3 text-sm text-zinc-50 placeholder:text-zinc-500 focus:border-[#86EFAC]/60 focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-rose-300">
+                    คำ Undercover
+                  </label>
+                  <input
+                    type={hideCustomInputs ? "password" : "text"}
+                    value={customUndercover}
+                    onChange={(e) => setCustomUndercover(e.target.value)}
+                    placeholder="สายลับ..."
+                    className="h-11 w-full rounded-2xl border border-white/12 bg-white/5 px-3 text-sm text-zinc-50 placeholder:text-zinc-500 focus:border-rose-400/60 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <p className="text-[11px] text-zinc-500">
+                {isCustomPairIncomplete
+                  ? "กรุณาใส่คำให้ครบทั้ง 2 ช่อง หรือกดล้างคำเพื่อสุ่มจากคลัง"
+                  : isCustomPairReady
+                  ? "พร้อมเล่นด้วยคู่คำที่กำหนดเอง"
+                  : "เว้นว่างไว้เพื่อสุ่มคู่คำจากคลัง 80 คู่"}
+              </p>
+            </GlassCard>
           </div>
 
           <TactileButton
             variant="emerald"
             size="xl"
-            disabled={playerNames.length < 3 || pairs.length === 0}
+            disabled={
+              playerNames.length < 3 ||
+              isCustomPairIncomplete ||
+              (!isCustomPairReady && pairs.length === 0)
+            }
             onClick={startGame}
             className="w-full"
           >
             <Play className="h-5 w-5 fill-current" />
-            <span>แจกคำลับเลย</span>
+            <span>
+              {isCustomPairReady ? "แจกคำที่กำหนดเลย" : "แจกคำลับเลย"}
+            </span>
           </TactileButton>
         </div>
       )}
@@ -992,9 +1093,23 @@ function UndercoverGame() {
             >
               ตั้งค่าใหม่
             </TactileButton>
-            <TactileButton variant="emerald" size="lg" onClick={startGame}>
+            <TactileButton
+              variant="emerald"
+              size="lg"
+              onClick={() => {
+                if (activePair.id === "custom") {
+                  setCustomCivilian("");
+                  setCustomUndercover("");
+                  setPhase("setup");
+                } else {
+                  startGame();
+                }
+              }}
+            >
               <RotateCcw className="h-4 w-4" />
-              <span>เล่นรอบใหม่</span>
+              <span>
+                {activePair.id === "custom" ? "ใส่คู่คำใหม่" : "เล่นรอบใหม่"}
+              </span>
             </TactileButton>
           </div>
         </div>

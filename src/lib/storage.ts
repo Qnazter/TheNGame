@@ -68,10 +68,14 @@ export function resetGuessCategories(): GuessWordCategory[] {
 }
 
 export function loadUndercoverPairs(): UndercoverPair[] {
-  return safeRead<UndercoverPair[]>(
-    KEYS.UNDERCOVER_PAIRS,
-    DEFAULT_UNDERCOVER_PAIRS
+  const saved = safeRead<UndercoverPair[] | null>(KEYS.UNDERCOVER_PAIRS, null);
+  if (!saved) return DEFAULT_UNDERCOVER_PAIRS;
+
+  const savedIds = new Set(saved.map((p) => p.id));
+  const missingDefaults = DEFAULT_UNDERCOVER_PAIRS.filter(
+    (p) => !savedIds.has(p.id)
   );
+  return missingDefaults.length > 0 ? [...saved, ...missingDefaults] : saved;
 }
 
 export function saveUndercoverPairs(pairs: UndercoverPair[]): void {
