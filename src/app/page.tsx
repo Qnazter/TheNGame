@@ -118,7 +118,7 @@ export default function HomePage() {
         </h1>
         <div className="flex justify-center pt-0.5">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-[#86EFAC]/15 px-3.5 py-1 text-xs font-medium text-[#86EFAC]">
-            <span>✦ 4 เกมปาร์ตี้พร้อมเล่นทันที</span>
+            <span>✦ GLHF</span>
           </span>
         </div>
       </section>
@@ -198,11 +198,10 @@ export default function HomePage() {
                 key={tab.value}
                 type="button"
                 onClick={() => setFilter(tab.value)}
-                className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                  active
+                className={`shrink-0 rounded-full px-4 py-2 text-xs font-semibold transition-colors cursor-pointer ${active
                     ? "bg-[#7DD3FC] text-zinc-950"
                     : "bg-[#161820] text-zinc-400 hover:text-zinc-200"
-                }`}
+                  }`}
               >
                 {tab.label}
               </button>
