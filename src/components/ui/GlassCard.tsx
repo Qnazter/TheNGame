@@ -12,7 +12,7 @@ export function GlassCard({ children, className }: GlassCardProps) {
   return (
     <div
       className={cn(
-        "rounded-3xl border border-white/10 bg-zinc-900/75 p-5",
+        "rounded-[24px] border border-white/[0.08] bg-[#12141A] p-5",
         className
       )}
     >

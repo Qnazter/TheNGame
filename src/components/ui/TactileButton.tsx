@@ -13,22 +13,22 @@ interface TactileButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClasses: Record<Variant, string> = {
   primary:
-    "bg-rose-600 text-white hover:bg-rose-500 shadow-lg shadow-rose-950/50 border border-rose-500/40",
+    "bg-white text-zinc-950 font-semibold hover:bg-zinc-200 border border-white/80",
   emerald:
-    "bg-emerald-500 text-zinc-950 font-semibold hover:bg-emerald-400 shadow-lg shadow-emerald-950/50 border border-emerald-400/50",
+    "bg-[#86EFAC] text-zinc-950 font-semibold hover:bg-emerald-300 border border-emerald-300/60",
   secondary:
-    "bg-white/8 text-zinc-100 hover:bg-white/12 border border-white/12",
+    "bg-[#1A1D26] text-zinc-100 hover:bg-[#232734] border border-white/[0.08]",
   ghost:
     "bg-transparent text-zinc-300 hover:bg-white/8 border border-transparent",
   danger:
-    "bg-rose-950/60 text-rose-200 hover:bg-rose-900/70 border border-rose-500/30",
+    "bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 border border-rose-500/30",
 };
 
 const sizeClasses = {
-  sm: "h-10 px-4 text-sm rounded-xl",
-  md: "h-12 px-5 text-base rounded-2xl",
-  lg: "h-14 px-6 text-base font-medium rounded-2xl",
-  xl: "h-16 px-7 text-lg font-semibold rounded-3xl",
+  sm: "h-10 px-4 text-sm rounded-full",
+  md: "h-12 px-5 text-base rounded-full",
+  lg: "h-14 px-6 text-base font-medium rounded-full",
+  xl: "h-15 px-7 text-base font-semibold rounded-full",
 };
 
 export function TactileButton({

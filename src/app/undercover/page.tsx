@@ -645,17 +645,17 @@ function UndercoverGame() {
                   aria-checked={mrWhiteActive}
                   disabled={playerNames.length < 4}
                   onClick={() => setEnableMrWhite((v) => !v)}
-                  className={`relative h-7 w-12 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
+                  className={`flex h-7 w-12 shrink-0 items-center rounded-full p-1 transition-colors cursor-pointer disabled:opacity-40 ${
                     mrWhiteActive
-                      ? "bg-emerald-500"
-                      : "bg-white/15"
+                      ? "bg-[#86EFAC]"
+                      : "bg-[#1A1D26]"
                   }`}
                 >
                   <span
-                    className={`block h-5 w-5 translate-y-1 rounded-full bg-white shadow transition-transform ${
+                    className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
                       mrWhiteActive
-                        ? "translate-x-6"
-                        : "translate-x-1"
+                        ? "translate-x-5"
+                        : "translate-x-0"
                     }`}
                   />
                 </button>

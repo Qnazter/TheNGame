@@ -20,32 +20,30 @@ export function PageHeader({
   backHref = "/",
 }: PageHeaderProps) {
   return (
-    <header className="mb-5 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-3 min-w-0">
-        <Link
-          href={backHref}
-          aria-label="กลับหน้าหลัก"
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/10 bg-white/5 text-zinc-200 transition-transform active:scale-95 hover:bg-white/10"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </Link>
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-lg font-semibold tracking-tight text-zinc-50">
-              {title}
-            </h1>
-            {badge && (
-              <span className="shrink-0 rounded-full border border-white/10 bg-white/8 px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                {badge}
-              </span>
-            )}
-          </div>
-          {subtitle && (
-            <p className="truncate text-xs text-zinc-400">{subtitle}</p>
+    <header className="mb-5 grid grid-cols-[auto_1fr_auto] items-center gap-3">
+      <Link
+        href={backHref}
+        aria-label="กลับหน้าหลัก"
+        className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.08] bg-[#161820] text-zinc-200 transition-transform active:scale-95 hover:bg-white/10"
+      >
+        <ArrowLeft className="h-5 w-5" />
+      </Link>
+      <div className="min-w-0 text-center">
+        <div className="flex items-center justify-center gap-2">
+          <h1 className="truncate text-base font-semibold tracking-tight text-zinc-50">
+            {title}
+          </h1>
+          {badge && (
+            <span className="shrink-0 rounded-full border border-purple-300/30 bg-purple-300/15 px-2 py-0.5 text-[10px] font-semibold text-purple-200">
+              {badge}
+            </span>
           )}
         </div>
+        {subtitle && (
+          <p className="truncate text-[11px] text-zinc-400">{subtitle}</p>
+        )}
       </div>
-      {rightAction && <div className="shrink-0">{rightAction}</div>}
+      <div className="flex min-w-10 justify-end">{rightAction}</div>
     </header>
   );
 }

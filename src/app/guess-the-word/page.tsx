@@ -69,6 +69,8 @@ function GuessTheWordGame() {
 
   const [phase, setPhase] = useState<Phase>("setup");
   const [currentWord, setCurrentWord] = useState<string>("");
+  const [directWordInput, setDirectWordInput] = useState<string>("");
+  const [isDirectWord, setIsDirectWord] = useState<boolean>(false);
   const [timeLeft, setTimeLeft] = useState<number>(120);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [timerPaused, setTimerPaused] = useState<boolean>(false);
@@ -157,7 +159,16 @@ function GuessTheWordGame() {
   };
 
   const prepareTurn = () => {
+    const trimmedDirect = directWordInput.trim();
+    if (trimmedDirect) {
+      setCurrentWord(trimmedDirect);
+      setIsDirectWord(true);
+      resetTimerState();
+      setPhase("ready");
+      return;
+    }
     if (!activeCategory || activeCategory.words.length === 0) return;
+    setIsDirectWord(false);
     setCurrentWord(pickRandomWord(currentWord));
     resetTimerState();
     setPhase("ready");
@@ -248,15 +259,15 @@ function GuessTheWordGame() {
           phase === "setup" ? (
             <button
               onClick={() => setIsEditorOpen(true)}
-              className="flex h-10 items-center gap-1.5 rounded-2xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-zinc-200 transition-transform active:scale-95 hover:bg-white/10 cursor-pointer"
+              className="flex h-10 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#161820] px-3.5 text-xs font-medium text-zinc-200 transition-transform active:scale-95 hover:bg-white/10 cursor-pointer"
             >
               <Edit3 className="h-3.5 w-3.5" />
               <span>แก้คำศัพท์</span>
             </button>
-          ) : phase === "playing" ? (
+          ) : phase === "playing" && !isDirectWord ? (
             <button
               onClick={rerollWord}
-              className="flex h-10 items-center gap-1.5 rounded-2xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-zinc-300 transition-transform active:scale-95 hover:bg-white/10 cursor-pointer"
+              className="flex h-10 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#161820] px-3.5 text-xs font-medium text-zinc-300 transition-transform active:scale-95 hover:bg-white/10 cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>เปลี่ยนคำ</span>
@@ -268,6 +279,52 @@ function GuessTheWordGame() {
       {phase === "setup" && (
         <div className="flex flex-1 flex-col justify-between gap-5">
           <div className="space-y-5">
+            {/* Direct Custom Word (No Random) */}
+            <GlassCard className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  ใส่คำเองเลย (ไม่ต้องสุ่ม)
+                </label>
+                {directWordInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setDirectWordInput("")}
+                    className="text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                  >
+                    ล้างคำ
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={directWordInput}
+                  onChange={(e) => setDirectWordInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && directWordInput.trim()) {
+                      prepareTurn();
+                    }
+                  }}
+                  placeholder="พิมพ์คำที่อยากให้เพื่อนทาย..."
+                  className="h-11 flex-1 rounded-2xl border border-white/12 bg-white/5 px-4 text-sm text-zinc-50 placeholder:text-zinc-500 focus:border-[#7DD3FC]/60 focus:outline-none"
+                />
+                {directWordInput.trim() && (
+                  <TactileButton
+                    variant="emerald"
+                    size="sm"
+                    onClick={prepareTurn}
+                    className="h-11 px-4"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>ใช้คำนี้</span>
+                  </TactileButton>
+                )}
+              </div>
+              <p className="text-[11px] text-zinc-500">
+                ถ้าพิมพ์คำในช่องนี้ ระบบจะใช้คำนี้เล่นทันทีโดยไม่สุ่มจากหมวดด้านล่าง
+              </p>
+            </GlassCard>
+
             {/* Category Selection */}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -285,10 +342,10 @@ function GuessTheWordGame() {
                     <button
                       key={cat.id}
                       onClick={() => setSelectedCategoryId(cat.id)}
-                      className={`flex items-center justify-between rounded-2xl border p-4 text-left transition-transform active:scale-[0.98] cursor-pointer ${
+                      className={`flex items-center justify-between rounded-[22px] border p-4 text-left transition-transform active:scale-[0.98] cursor-pointer ${
                         isSelected
-                          ? "border-rose-500/60 bg-rose-600/15 shadow-lg shadow-rose-950/20"
-                          : "border-white/10 bg-white/[0.04] hover:bg-white/[0.07]"
+                          ? "border-[#7DD3FC]/50 bg-[#7DD3FC]/10"
+                          : "border-white/[0.08] bg-[#12141A] hover:border-white/20"
                       }`}
                     >
                       <div>
@@ -300,10 +357,10 @@ function GuessTheWordGame() {
                         </div>
                       </div>
                       <span
-                        className={`rounded-full px-2.5 py-1 font-mono text-xs ${
+                        className={`rounded-full px-2.5 py-1 font-mono text-xs font-semibold ${
                           isSelected
-                            ? "bg-rose-500/25 text-rose-200"
-                            : "bg-white/8 text-zinc-400"
+                            ? "bg-[#7DD3FC] text-zinc-950"
+                            : "bg-[#1A1D26] text-zinc-400"
                         }`}
                       >
                         {cat.words.length}
@@ -333,10 +390,10 @@ function GuessTheWordGame() {
                     <button
                       key={opt.seconds}
                       onClick={() => selectPreset(opt.seconds)}
-                      className={`h-10 rounded-xl border text-xs font-semibold transition-transform active:scale-95 cursor-pointer ${
+                      className={`h-10 rounded-full border text-xs font-semibold transition-transform active:scale-95 cursor-pointer ${
                         isSelected
-                          ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-300"
-                          : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08]"
+                          ? "border-[#7DD3FC] bg-[#7DD3FC] text-zinc-950"
+                          : "border-white/[0.08] bg-[#161820] text-zinc-300 hover:bg-white/[0.08]"
                       }`}
                     >
                       {opt.label}
@@ -387,11 +444,18 @@ function GuessTheWordGame() {
             variant="primary"
             size="xl"
             onClick={prepareTurn}
-            disabled={!activeCategory || activeCategory.words.length === 0}
+            disabled={
+              !directWordInput.trim() &&
+              (!activeCategory || activeCategory.words.length === 0)
+            }
             className="w-full"
           >
             <Play className="h-5 w-5 fill-current" />
-            <span>เริ่มเล่น (สุ่ม 1 คำ)</span>
+            <span>
+              {directWordInput.trim()
+                ? "เริ่มเล่นด้วยคำที่ใส่"
+                : "เริ่มเล่น (สุ่ม 1 คำ)"}
+            </span>
           </TactileButton>
         </div>
       )}
@@ -499,7 +563,7 @@ function GuessTheWordGame() {
               >
                 <GlassCard className="flex min-h-[260px] flex-col items-center justify-center gap-4 border-white/15 bg-gradient-to-b from-white/[0.08] to-white/[0.03] px-6 py-10 text-center">
                   <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-zinc-400">
-                    {activeCategory?.name}
+                    {isDirectWord ? "คำที่กำหนดเอง" : activeCategory?.name}
                   </span>
                   <h2 className="break-words text-4xl font-bold leading-snug tracking-tight text-zinc-50 sm:text-5xl">
                     {currentWord}
@@ -580,9 +644,21 @@ function GuessTheWordGame() {
             >
               ตั้งค่าใหม่
             </TactileButton>
-            <TactileButton variant="primary" size="lg" onClick={prepareTurn}>
+            <TactileButton
+              variant="primary"
+              size="lg"
+              onClick={() => {
+                if (isDirectWord) {
+                  setDirectWordInput("");
+                  setIsDirectWord(false);
+                  setPhase("setup");
+                } else {
+                  prepareTurn();
+                }
+              }}
+            >
               <RotateCcw className="h-4 w-4" />
-              <span>ตาถัดไป</span>
+              <span>{isDirectWord ? "ใส่คำใหม่" : "ตาถัดไป"}</span>
             </TactileButton>
           </div>
         </div>

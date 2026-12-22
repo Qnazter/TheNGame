@@ -176,7 +176,7 @@ export const DEFAULT_GUESS_WORD_CATEGORIES: GuessWordCategory[] = [
   {
     id: "abstract-chaos",
     name: "นามธรรม & คาดไม่ถึง",
-    description: "รวมความปั่นป่วน ชีวะ ศิลปิน การ์ตูน และสิ่งที่คาดไม่ถึง",
+    description: "รวมความปั่นป่วนและสิ่งที่คาดไม่ถึง",
     words: [
       "เดจาวู",
       "ไมโทคอนเดรีย",

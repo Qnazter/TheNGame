@@ -286,7 +286,7 @@ function NumberRoomInner() {
           room ? (
             <button
               onClick={leaveRoom}
-              className="flex h-10 items-center gap-1.5 rounded-2xl border border-white/10 bg-white/5 px-3 text-xs text-zinc-300 active:scale-95 cursor-pointer"
+              className="flex h-10 items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#161820] px-3 text-xs text-zinc-300 active:scale-95 cursor-pointer"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span>ออกห้อง</span>
@@ -329,15 +329,15 @@ function NumberRoomInner() {
         <div className="flex flex-1 flex-col justify-between gap-5">
           <div className="space-y-5">
             {/* Switch Tabs */}
-            <div className="grid grid-cols-2 gap-2 rounded-2xl border border-white/10 bg-white/[0.04] p-1.5">
+            <div className="grid grid-cols-2 gap-1.5 rounded-full border border-white/[0.08] bg-[#12141A] p-1.5">
               <button
                 onClick={() => {
                   setMode("host");
                   setError(null);
                 }}
-                className={`h-11 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+                className={`h-10 rounded-full text-sm font-semibold transition-colors cursor-pointer ${
                   mode === "host"
-                    ? "bg-emerald-500 text-zinc-950 shadow"
+                    ? "bg-[#7DD3FC] text-zinc-950"
                     : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
@@ -348,9 +348,9 @@ function NumberRoomInner() {
                   setMode("join");
                   setError(null);
                 }}
-                className={`h-11 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+                className={`h-10 rounded-full text-sm font-semibold transition-colors cursor-pointer ${
                   mode === "join"
-                    ? "bg-rose-600 text-white shadow"
+                    ? "bg-[#D8B4FE] text-zinc-950"
                     : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >

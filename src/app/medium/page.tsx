@@ -219,10 +219,10 @@ function MediumGame() {
             return (
               <div
                 key={team.id}
-                className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-sm transition-colors ${
+                className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-sm transition-colors ${
                   isActive
-                    ? "border-rose-500/60 bg-rose-600/20 text-zinc-50 font-semibold"
-                    : "border-white/10 bg-white/[0.04] text-zinc-300"
+                    ? "border-[#7DD3FC] bg-[#7DD3FC] text-zinc-950 font-semibold"
+                    : "border-white/[0.08] bg-[#12141A] text-zinc-300"
                 }`}
               >
                 <button
@@ -230,7 +230,11 @@ function MediumGame() {
                   className="cursor-pointer"
                 >
                   {team.name}{" "}
-                  <span className="ml-1 font-mono text-xs text-emerald-300">
+                  <span
+                    className={`ml-1 font-mono text-xs ${
+                      isActive ? "text-zinc-900" : "text-[#86EFAC]"
+                    }`}
+                  >
                     ({team.score})
                   </span>
                 </button>
