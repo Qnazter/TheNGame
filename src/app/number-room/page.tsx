@@ -268,6 +268,19 @@ function NumberRoomInner() {
     }
   };
 
+  useEffect(() => {
+    if (!activeRoomCode) return;
+    const handlePopState = () => {
+      const code = activeRoomRef.current;
+      if (!code) return;
+      activeRoomRef.current = null;
+      writeActiveRoom(null);
+      void leaveRoomRemote(code, playerId).catch(() => {});
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, [activeRoomCode, playerId]);
+
   const myPlayer = room?.players[playerId];
   const isHost = room?.hostId === playerId;
   const playersList = room
@@ -282,6 +295,7 @@ function NumberRoomInner() {
       <PageHeader
         title="ลำดับวัดใจ"
         subtitle="Unique Number Room · 1–100"
+        onBack={leaveRoom}
         rightAction={
           room ? (
             <button

@@ -10,6 +10,7 @@ interface PageHeaderProps {
   badge?: string;
   rightAction?: ReactNode;
   backHref?: string;
+  onBack?: () => void;
 }
 
 export function PageHeader({
@@ -18,11 +19,13 @@ export function PageHeader({
   badge,
   rightAction,
   backHref = "/",
+  onBack,
 }: PageHeaderProps) {
   return (
     <header className="mb-5 grid grid-cols-[auto_1fr_auto] items-center gap-3">
       <Link
         href={backHref}
+        onClick={onBack}
         aria-label="กลับหน้าหลัก"
         className="flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.08] bg-[#161820] text-zinc-200 transition-transform active:scale-95 hover:bg-white/10"
       >
