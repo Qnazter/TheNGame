@@ -1,0 +1,546 @@
+"use client";
+
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
+import { QRCodeSVG } from "qrcode.react";
+import {
+  Check,
+  Copy,
+  Crown,
+  Dices,
+  Eye,
+  EyeOff,
+  LogOut,
+  QrCode,
+  RotateCcw,
+  Sparkles,
+  Users,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { GlassCard } from "@/components/ui/GlassCard";
+import { TactileButton } from "@/components/ui/TactileButton";
+import { isFirebaseConfigured } from "@/lib/firebase";
+import {
+  createRoom,
+  drawUniqueNumber,
+  joinRoom,
+  resetRoomNumbers,
+  setRoomRevealed,
+  subscribeRoom,
+  type RoomState,
+} from "@/lib/number-room";
+import { fireFestiveConfetti } from "@/lib/confetti";
+
+function getOrCreatePlayerId(): string {
+  if (typeof window === "undefined") return "server";
+  const key = "then-game:player-id";
+  let existing = window.sessionStorage.getItem(key);
+  if (!existing) {
+    existing = `u-${Math.random().toString(36).slice(2, 10)}`;
+    window.sessionStorage.setItem(key, existing);
+  }
+  return existing;
+}
+
+function NumberRoomInner() {
+  const searchParams = useSearchParams();
+  const initialRoomParam = searchParams.get("room")?.toUpperCase() ?? "";
+
+  const [playerId] = useState<string>(() => getOrCreatePlayerId());
+  const [mode, setMode] = useState<"join" | "host">(
+    initialRoomParam ? "join" : "host"
+  );
+  const [playerName, setPlayerName] = useState("");
+  const [roomCodeInput, setRoomCodeInput] = useState(initialRoomParam);
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
+  const [room, setRoom] = useState<RoomState | null>(null);
+
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  // Number Roll animation & privacy state
+  const [isRolling, setIsRolling] = useState(false);
+  const [rollingDisplay, setRollingDisplay] = useState<number | null>(null);
+  const [hideMyNumber, setHideMyNumber] = useState(false);
+  const [showQr, setShowQr] = useState(true);
+  const [copied, setCopied] = useState(false);
+  const rollIntervalRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!activeRoomCode) return;
+    const unsub = subscribeRoom(activeRoomCode, (nextRoom) => {
+      setRoom(nextRoom);
+    });
+    return () => unsub();
+  }, [activeRoomCode]);
+
+  useEffect(() => {
+    return () => {
+      if (rollIntervalRef.current) {
+        window.clearInterval(rollIntervalRef.current);
+      }
+    };
+  }, []);
+
+  const joinUrl = useMemo(() => {
+    if (typeof window === "undefined" || !room) return "";
+    return `${window.location.origin}/number-room?room=${room.code}`;
+  }, [room]);
+
+  const handleCreateRoom = async () => {
+    setError(null);
+    if (!playerName.trim()) {
+      setError("กรุณาใส่ชื่อของคุณก่อนสร้างห้อง");
+      return;
+    }
+    setLoading(true);
+    try {
+      const created = await createRoom(playerId, playerName);
+      setRoom(created);
+      setActiveRoomCode(created.code);
+      setShowQr(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "สร้างห้องไม่สำเร็จ");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleJoinRoom = async () => {
+    setError(null);
+    setLoading(true);
+    try {
+      const joined = await joinRoom(roomCodeInput, playerId, playerName);
+      setRoom(joined);
+      setActiveRoomCode(joined.code);
+      setShowQr(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "เข้าห้องไม่สำเร็จ");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDrawNumber = async () => {
+    if (!room || isRolling) return;
+    setError(null);
+    setIsRolling(true);
+    setHideMyNumber(false);
+
+    // Start fast rolling effect
+    rollIntervalRef.current = window.setInterval(() => {
+      setRollingDisplay(Math.floor(Math.random() * 100) + 1);
+    }, 55);
+
+    try {
+      const [assigned] = await Promise.all([
+        drawUniqueNumber(room.code, playerId),
+        new Promise((res) => setTimeout(res, 700)),
+      ]);
+      if (rollIntervalRef.current) {
+        window.clearInterval(rollIntervalRef.current);
+        rollIntervalRef.current = null;
+      }
+      setRollingDisplay(assigned);
+      fireFestiveConfetti();
+    } catch (err) {
+      if (rollIntervalRef.current) {
+        window.clearInterval(rollIntervalRef.current);
+        rollIntervalRef.current = null;
+      }
+      setRollingDisplay(null);
+      setError(err instanceof Error ? err.message : "สุ่มเลขไม่สำเร็จ");
+    } finally {
+      setIsRolling(false);
+    }
+  };
+
+  const handleResetAll = async () => {
+    if (!room) return;
+    setRollingDisplay(null);
+    await resetRoomNumbers(room.code);
+  };
+
+  const handleToggleReveal = async () => {
+    if (!room) return;
+    const next = !room.revealed;
+    await setRoomRevealed(room.code, next);
+    if (next) fireFestiveConfetti();
+  };
+
+  const handleCopyCode = async () => {
+    if (!room) return;
+    try {
+      await navigator.clipboard.writeText(joinUrl || room.code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard errors
+    }
+  };
+
+  const leaveRoom = () => {
+    setActiveRoomCode(null);
+    setRoom(null);
+    setRollingDisplay(null);
+    setError(null);
+  };
+
+  const myPlayer = room?.players[playerId];
+  const isHost = room?.hostId === playerId;
+  const playersList = room
+    ? Object.values(room.players).sort((a, b) => a.joinedAt - b.joinedAt)
+    : [];
+  const displayedNumber = isRolling
+    ? rollingDisplay
+    : myPlayer?.number ?? null;
+
+  return (
+    <main className="flex flex-1 flex-col gap-5">
+      <PageHeader
+        title="ลำดับวัดใจ"
+        subtitle="Unique Number Room · 1–100"
+        rightAction={
+          room ? (
+            <button
+              onClick={leaveRoom}
+              className="flex h-10 items-center gap-1.5 rounded-2xl border border-white/10 bg-white/5 px-3 text-xs text-zinc-300 active:scale-95 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>ออกห้อง</span>
+            </button>
+          ) : null
+        }
+      />
+
+      {/* Connection Mode Indicator */}
+      <div
+        className={`flex items-center justify-between rounded-2xl border px-3.5 py-2 text-xs ${
+          isFirebaseConfigured
+            ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-300"
+            : "border-amber-500/25 bg-amber-500/10 text-amber-200"
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          {isFirebaseConfigured ? (
+            <Wifi className="h-3.5 w-3.5" />
+          ) : (
+            <WifiOff className="h-3.5 w-3.5" />
+          )}
+          <span>
+            {isFirebaseConfigured
+              ? "เชื่อมต่อ Firebase Realtime แล้ว"
+              : "Demo Mode (ซิงก์ข้ามแท็บในเครื่องเดียวกัน)"}
+          </span>
+        </div>
+        {!isFirebaseConfigured && (
+          <span className="font-mono text-[10px] opacity-80">.env.local</span>
+        )}
+      </div>
+
+      {!room ? (
+        /* Lobby: Create or Join */
+        <div className="flex flex-1 flex-col justify-between gap-5">
+          <div className="space-y-5">
+            {/* Switch Tabs */}
+            <div className="grid grid-cols-2 gap-2 rounded-2xl border border-white/10 bg-white/[0.04] p-1.5">
+              <button
+                onClick={() => {
+                  setMode("host");
+                  setError(null);
+                }}
+                className={`h-11 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+                  mode === "host"
+                    ? "bg-emerald-500 text-zinc-950 shadow"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                สร้างห้อง (Host)
+              </button>
+              <button
+                onClick={() => {
+                  setMode("join");
+                  setError(null);
+                }}
+                className={`h-11 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+                  mode === "join"
+                    ? "bg-rose-600 text-white shadow"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                เข้าห้อง (Player)
+              </button>
+            </div>
+
+            <GlassCard className="space-y-4">
+              {mode === "join" && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    รหัสห้อง (Room Code)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={roomCodeInput}
+                    onChange={(e) =>
+                      setRoomCodeInput(e.target.value.toUpperCase())
+                    }
+                    placeholder="เช่น XMAS7"
+                    className="h-13 w-full rounded-2xl border border-white/12 bg-white/5 px-4 text-center font-mono text-xl font-bold uppercase tracking-widest text-zinc-50 placeholder:text-sm placeholder:font-sans placeholder:tracking-normal placeholder:text-zinc-500 focus:border-rose-500/60 focus:outline-none"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  ชื่อของคุณ
+                </label>
+                <input
+                  type="text"
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  onKeyDown={(e) =>
+                    e.key === "Enter" &&
+                    (mode === "host" ? handleCreateRoom() : handleJoinRoom())
+                  }
+                  placeholder="ใส่ชื่อเล่นให้เพื่อนจำง่าย..."
+                  className="h-12 w-full rounded-2xl border border-white/12 bg-white/5 px-4 text-sm text-zinc-50 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none"
+                />
+              </div>
+
+              {error && (
+                <div className="rounded-xl border border-rose-500/30 bg-rose-500/15 px-3.5 py-2.5 text-xs text-rose-200">
+                  {error}
+                </div>
+              )}
+            </GlassCard>
+          </div>
+
+          <TactileButton
+            variant={mode === "host" ? "emerald" : "primary"}
+            size="xl"
+            disabled={loading}
+            onClick={mode === "host" ? handleCreateRoom : handleJoinRoom}
+            className="w-full"
+          >
+            <span>
+              {loading
+                ? "กำลังเชื่อมต่อ..."
+                : mode === "host"
+                ? "สร้างห้องและรับ QR Code"
+                : "เข้าร่วมห้อง"}
+            </span>
+          </TactileButton>
+        </div>
+      ) : (
+        /* Inside Room */
+        <div className="flex flex-1 flex-col gap-4">
+          {/* Room Header + QR Toggle */}
+          <GlassCard className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                  รหัสห้อง · รอบที่ {room.round}
+                </div>
+                <div className="font-mono text-2xl font-bold tracking-widest text-zinc-50">
+                  {room.code}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleCopyCode}
+                  className="flex h-10 items-center gap-1.5 rounded-xl border border-white/12 bg-white/5 px-3 text-xs text-zinc-200 active:scale-95 cursor-pointer"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>{copied ? "คัดลอกแล้ว" : "คัดลอกลิงก์"}</span>
+                </button>
+                <button
+                  onClick={() => setShowQr((q) => !q)}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 bg-white/5 text-zinc-200 active:scale-95 cursor-pointer"
+                  aria-label="แสดง/ซ่อน QR Code"
+                >
+                  <QrCode className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <AnimatePresence>
+              {showQr && joinUrl && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  className="overflow-hidden"
+                >
+                  <div className="flex flex-col items-center gap-2 rounded-2xl border border-white/10 bg-white p-4 text-zinc-900">
+                    <QRCodeSVG value={joinUrl} size={156} />
+                    <p className="text-[11px] font-medium text-zinc-600">
+                      ให้เพื่อนสแกนเพื่อเข้าห้อง {room.code}
+                    </p>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </GlassCard>
+
+          {/* My Number Card */}
+          <GlassCard className="flex flex-col items-center justify-center gap-4 border-emerald-500/25 bg-gradient-to-b from-emerald-500/12 to-white/[0.03] py-7 text-center">
+            <div className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+              <span>เลขของคุณ ({myPlayer?.name})</span>
+              {isHost && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                  <Crown className="h-3 w-3" />
+                  Host
+                </span>
+              )}
+            </div>
+
+            {displayedNumber !== null ? (
+              <div className="space-y-3">
+                <motion.div
+                  key={displayedNumber}
+                  initial={{ scale: 0.9 }}
+                  animate={{ scale: 1 }}
+                  className="font-mono text-7xl font-bold tracking-tight text-zinc-50"
+                >
+                  {hideMyNumber && !isRolling ? "••" : displayedNumber}
+                </motion.div>
+                {!isRolling && (
+                  <button
+                    onClick={() => setHideMyNumber((h) => !h)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/8 px-4 py-1.5 text-xs font-medium text-zinc-200 active:scale-95 cursor-pointer"
+                  >
+                    {hideMyNumber ? (
+                      <>
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>แสดงเลขของฉัน</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="h-3.5 w-3.5" />
+                        <span>ซ่อนเลข (กันคนแอบดู)</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="w-full max-w-[260px] space-y-3">
+                <p className="text-sm text-zinc-400">
+                  กดปุ่มด้านล่างเพื่อรับเลข 1–100 แบบไม่ซ้ำใครในห้อง
+                </p>
+                <TactileButton
+                  variant="emerald"
+                  size="xl"
+                  onClick={handleDrawNumber}
+                  disabled={isRolling}
+                  className="w-full"
+                >
+                  <Dices className="h-6 w-6" />
+                  <span>สุ่มเลขเลย!</span>
+                </TactileButton>
+              </div>
+            )}
+
+            {error && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+                {error}
+              </div>
+            )}
+          </GlassCard>
+
+          {/* Host Controls */}
+          {isHost && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <TactileButton
+                variant={room.revealed ? "secondary" : "primary"}
+                size="md"
+                onClick={handleToggleReveal}
+              >
+                <Sparkles className="h-4 w-4" />
+                <span>
+                  {room.revealed ? "ซ่อนเฉลย" : "เปิดเฉลยทุกคน"}
+                </span>
+              </TactileButton>
+              <TactileButton
+                variant="secondary"
+                size="md"
+                onClick={handleResetAll}
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>รีเซ็ตเลขทั้งห้อง</span>
+              </TactileButton>
+            </div>
+          )}
+
+          {/* Players in Room */}
+          <GlassCard className="space-y-3">
+            <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <span className="flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5" />
+                <span>ผู้เล่นในห้อง ({playersList.length} คน)</span>
+              </span>
+              {room.revealed && (
+                <span className="text-emerald-300">เปิดเฉลยแล้ว</span>
+              )}
+            </div>
+            <div className="space-y-2">
+              {playersList.map((p) => (
+                <div
+                  key={p.id}
+                  className="flex items-center justify-between rounded-xl border border-white/8 bg-white/[0.03] px-3.5 py-2.5 text-sm"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-zinc-100">{p.name}</span>
+                    {p.id === room.hostId && (
+                      <Crown className="h-3.5 w-3.5 text-amber-400" />
+                    )}
+                    {p.id === playerId && (
+                      <span className="text-[11px] text-zinc-500">(คุณ)</span>
+                    )}
+                  </div>
+                  {room.revealed ? (
+                    <span className="font-mono text-base font-bold text-emerald-300">
+                      {p.number ?? "-"}
+                    </span>
+                  ) : (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-xs ${
+                        p.number !== null
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : "bg-white/8 text-zinc-500"
+                      }`}
+                    >
+                      {p.number !== null ? "สุ่มแล้ว" : "รอสุ่ม"}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </GlassCard>
+        </div>
+      )}
+    </main>
+  );
+}
+
+export default function NumberRoomPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex flex-1 items-center justify-center text-sm text-zinc-400">
+          กำลังโหลดห้อง...
+        </div>
+      }
+    >
+      <NumberRoomInner />
+    </Suspense>
+  );
+}
