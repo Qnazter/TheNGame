@@ -23,6 +23,7 @@ import {
   X,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ClientOnly } from "@/components/ClientOnly";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TactileButton } from "@/components/ui/TactileButton";
 import { type UndercoverPair } from "@/data/words";
@@ -41,6 +42,25 @@ import { fireFestiveConfetti } from "@/lib/confetti";
 
 type Phase = "setup" | "pass" | "discuss" | "reveal";
 type Role = "civilian" | "undercover" | "mr-white";
+type Winner = "civilian" | "undercover" | "mr-white";
+
+const DEFAULT_DISCUSS_SECONDS = 180;
+
+function uniqueNames(names: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of names) {
+    const name = raw.trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+function normalizeGuess(text: string): string {
+  return text.replace(/\s+/g, "").toLowerCase();
+}
 
 interface AssignedPlayer {
   id: string;
@@ -99,9 +119,17 @@ function SeatRow({
 }
 
 export default function UndercoverPage() {
+  return (
+    <ClientOnly>
+      <UndercoverGame />
+    </ClientOnly>
+  );
+}
+
+function UndercoverGame() {
   const [pairs] = useState<UndercoverPair[]>(() => loadUndercoverPairs());
   const [playerNames, setPlayerNames] = useState<string[]>(() =>
-    loadLastPlayers()
+    uniqueNames(loadLastPlayers())
   );
   const [savedFriends, setSavedFriends] = useState<string[]>(() =>
     loadSavedFriends()
@@ -110,6 +138,7 @@ export default function UndercoverPage() {
     loadFriendTemplates()
   );
   const [nameInput, setNameInput] = useState("");
+  const [nameError, setNameError] = useState<string | null>(null);
   const [showTemplateSave, setShowTemplateSave] = useState(false);
   const [templateNameInput, setTemplateNameInput] = useState("");
   const [undercoverCount, setUndercoverCount] = useState(1);
@@ -122,28 +151,61 @@ export default function UndercoverPage() {
   const [isWordRevealed, setIsWordRevealed] = useState(false);
 
   // Discussion timer (default 3 mins = 180s)
-  const [discussSeconds, setDiscussSeconds] = useState(180);
+  const [discussSeconds, setDiscussSeconds] = useState(DEFAULT_DISCUSS_SECONDS);
   const [timerRunning, setTimerRunning] = useState(false);
 
+  // Mr. White last-chance guess
+  const [mrWhiteGuessId, setMrWhiteGuessId] = useState<string | null>(null);
+  const [mrWhiteGuessInput, setMrWhiteGuessInput] = useState("");
+  const [mrWhiteWon, setMrWhiteWon] = useState(false);
+  const [mrWhiteGuessResult, setMrWhiteGuessResult] = useState<
+    "correct" | "wrong" | null
+  >(null);
+
+  const aliveCivilians = players.filter(
+    (p) => !p.eliminated && p.role === "civilian"
+  ).length;
+  const aliveImpostors = players.filter(
+    (p) => !p.eliminated && p.role !== "civilian"
+  ).length;
+  const winner: Winner | null =
+    players.length === 0 || mrWhiteGuessId
+      ? null
+      : mrWhiteWon
+      ? "mr-white"
+      : aliveImpostors === 0
+      ? "civilian"
+      : aliveCivilians <= 1
+      ? "undercover"
+      : null;
+
+  const timerActive =
+    phase === "discuss" && timerRunning && discussSeconds > 0 && !winner;
+
   useEffect(() => {
-    if (phase !== "discuss" || !timerRunning) return;
+    if (!timerActive) return;
     const id = window.setInterval(() => {
-      setDiscussSeconds((s) => {
-        if (s <= 1) {
-          window.clearInterval(id);
-          setTimerRunning(false);
-          return 0;
-        }
-        return s - 1;
-      });
+      setDiscussSeconds((s) => Math.max(0, s - 1));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [phase, timerRunning]);
+  }, [timerActive]);
 
+  // Haptic nudge when the discussion timer runs out
+  useEffect(() => {
+    if (phase === "discuss" && discussSeconds === 0) {
+      navigator.vibrate?.([200, 100, 200]);
+    }
+  }, [phase, discussSeconds]);
+
+  const mrWhiteActive = enableMrWhite && playerNames.length >= 4;
   const maxSpecialRoles = Math.max(1, playerNames.length - 2);
   const effectiveUndercoverMax = Math.max(
     1,
-    maxSpecialRoles - (enableMrWhite ? 1 : 0)
+    maxSpecialRoles - (mrWhiteActive ? 1 : 0)
+  );
+  const displayedUndercoverCount = Math.min(
+    undercoverCount,
+    effectiveUndercoverMax
   );
 
   const updatePlayerNames = (updater: (prev: string[]) => string[]) => {
@@ -167,12 +229,15 @@ export default function UndercoverPage() {
   const addPlayer = (customName?: string) => {
     const trimmed = (customName ?? nameInput).trim();
     if (!trimmed) return;
-    rememberFriend(trimmed);
     if (playerNames.includes(trimmed)) {
-      if (!customName) setNameInput("");
+      setNameError(`มีชื่อ "${trimmed}" ในวงแล้ว — ลองเติมนามสกุลหรือเลขต่อท้าย`);
       return;
     }
-    updatePlayerNames((prev) => [...prev, trimmed]);
+    setNameError(null);
+    rememberFriend(trimmed);
+    updatePlayerNames((prev) =>
+      prev.includes(trimmed) ? prev : [...prev, trimmed]
+    );
     if (!customName) setNameInput("");
   };
 
@@ -181,7 +246,7 @@ export default function UndercoverPage() {
   };
 
   const handleReorder = (nextOrder: string[]) => {
-    updatePlayerNames(() => nextOrder);
+    updatePlayerNames(() => uniqueNames(nextOrder));
   };
 
   const removeSavedFriend = (friend: string) => {
@@ -198,7 +263,7 @@ export default function UndercoverPage() {
     const newTemplate: FriendGroupTemplate = {
       id: `tpl-${Date.now()}`,
       name,
-      members: [...playerNames],
+      members: uniqueNames(playerNames),
     };
     const next = [newTemplate, ...templates];
     setTemplates(next);
@@ -209,7 +274,8 @@ export default function UndercoverPage() {
   };
 
   const handleApplyTemplate = (tpl: FriendGroupTemplate) => {
-    updatePlayerNames(() => [...tpl.members]);
+    setNameError(null);
+    updatePlayerNames(() => uniqueNames(tpl.members));
   };
 
   const handleDeleteTemplate = (id: string) => {
@@ -231,9 +297,8 @@ export default function UndercoverPage() {
     const civilianWord = swap ? chosenPair.undercover : chosenPair.civilian;
     const undercoverWord = swap ? chosenPair.civilian : chosenPair.undercover;
 
-    const actualUcCount = Math.min(undercoverCount, effectiveUndercoverMax);
-    const includeMrWhite =
-      enableMrWhite && actualUcCount + 1 < playerNames.length;
+    const actualUcCount = displayedUndercoverCount;
+    const includeMrWhite = mrWhiteActive;
 
     const roles: Role[] = [];
     for (let i = 0; i < actualUcCount; i++) roles.push("undercover");
@@ -265,8 +330,12 @@ export default function UndercoverPage() {
     setPlayers(assigned);
     setCurrentTurn(0);
     setIsWordRevealed(false);
-    setDiscussSeconds(180);
+    setDiscussSeconds(DEFAULT_DISCUSS_SECONDS);
     setTimerRunning(false);
+    setMrWhiteGuessId(null);
+    setMrWhiteGuessInput("");
+    setMrWhiteWon(false);
+    setMrWhiteGuessResult(null);
     setPhase("pass");
   };
 
@@ -281,9 +350,35 @@ export default function UndercoverPage() {
   };
 
   const toggleEliminate = (id: string) => {
+    const target = players.find((p) => p.id === id);
+    if (!target) return;
+    const willEliminate = !target.eliminated;
     setPlayers((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, eliminated: !p.eliminated } : p))
+      prev.map((p) => (p.id === id ? { ...p, eliminated: willEliminate } : p))
     );
+    if (target.role === "mr-white") {
+      if (willEliminate) {
+        // Mr. White gets one chance to guess the civilian word
+        setMrWhiteGuessId(id);
+        setMrWhiteGuessInput("");
+        setMrWhiteGuessResult(null);
+      } else {
+        setMrWhiteWon(false);
+        setMrWhiteGuessResult(null);
+      }
+    }
+  };
+
+  const submitMrWhiteGuess = (skip = false) => {
+    if (!activePair) return;
+    const correct =
+      !skip &&
+      normalizeGuess(mrWhiteGuessInput).length > 0 &&
+      normalizeGuess(mrWhiteGuessInput) === normalizeGuess(activePair.civilian);
+    setMrWhiteWon(correct);
+    setMrWhiteGuessResult(correct ? "correct" : "wrong");
+    setMrWhiteGuessId(null);
+    if (correct) fireFestiveConfetti();
   };
 
   const handleRevealAll = () => {
@@ -299,13 +394,20 @@ export default function UndercoverPage() {
   };
 
   const currentPlayer = players[currentTurn];
+  const mrWhiteGuessPlayer = players.find((p) => p.id === mrWhiteGuessId);
+
+  const winnerLabel: Record<Winner, string> = {
+    civilian: "ฝ่าย Civilian ชนะ! จับสายลับได้ครบทุกคน",
+    undercover: "ฝ่ายสายลับชนะ! Civilian เหลือไม่พอแล้ว",
+    "mr-white": "Mr. White ชนะ! ทายคำลับถูก",
+  };
 
   return (
     <main className="flex flex-1 flex-col">
       <PageHeader
         title="Undercover"
         subtitle="Pass & Play · จับผิดสายลับ"
-        badge={enableMrWhite ? "+ Mr. White" : undefined}
+        badge={mrWhiteActive ? "+ Mr. White" : undefined}
       />
 
       {phase === "setup" && (
@@ -405,7 +507,10 @@ export default function UndercoverPage() {
                 <input
                   type="text"
                   value={nameInput}
-                  onChange={(e) => setNameInput(e.target.value)}
+                  onChange={(e) => {
+                    setNameInput(e.target.value);
+                    if (nameError) setNameError(null);
+                  }}
                   onKeyDown={(e) => e.key === "Enter" && addPlayer()}
                   placeholder="พิมพ์ชื่อเพื่อนแล้วกดเพิ่ม..."
                   className="h-12 flex-1 rounded-2xl border border-white/12 bg-white/5 px-4 text-sm text-zinc-50 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none"
@@ -420,6 +525,12 @@ export default function UndercoverPage() {
                   <span>เพิ่ม</span>
                 </TactileButton>
               </div>
+
+              {nameError && (
+                <p className="rounded-xl border border-rose-500/30 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+                  {nameError}
+                </p>
+              )}
 
               {/* Saved Friends Quick-Pick */}
               {availableSavedFriends.length > 0 && (
@@ -487,14 +598,16 @@ export default function UndercoverPage() {
                 <div className="flex items-center gap-3">
                   <button
                     onClick={() =>
-                      setUndercoverCount((c) => Math.max(1, c - 1))
+                      setUndercoverCount((c) =>
+                        Math.max(1, Math.min(c, effectiveUndercoverMax) - 1)
+                      )
                     }
                     className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 bg-white/5 text-zinc-200 active:scale-95 cursor-pointer"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
                   <span className="w-6 text-center font-mono text-lg font-bold text-zinc-50">
-                    {Math.min(undercoverCount, effectiveUndercoverMax)}
+                    {displayedUndercoverCount}
                   </span>
                   <button
                     onClick={() =>
@@ -529,18 +642,18 @@ export default function UndercoverPage() {
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={enableMrWhite}
+                  aria-checked={mrWhiteActive}
                   disabled={playerNames.length < 4}
                   onClick={() => setEnableMrWhite((v) => !v)}
                   className={`relative h-7 w-12 shrink-0 rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
-                    enableMrWhite && playerNames.length >= 4
+                    mrWhiteActive
                       ? "bg-emerald-500"
                       : "bg-white/15"
                   }`}
                 >
                   <span
                     className={`block h-5 w-5 translate-y-1 rounded-full bg-white shadow transition-transform ${
-                      enableMrWhite && playerNames.length >= 4
+                      mrWhiteActive
                         ? "translate-x-6"
                         : "translate-x-1"
                     }`}
@@ -553,7 +666,7 @@ export default function UndercoverPage() {
           <TactileButton
             variant="emerald"
             size="xl"
-            disabled={playerNames.length < 3}
+            disabled={playerNames.length < 3 || pairs.length === 0}
             onClick={startGame}
             className="w-full"
           >
@@ -666,6 +779,29 @@ export default function UndercoverPage() {
       {phase === "discuss" && (
         <div className="flex flex-1 flex-col justify-between gap-5">
           <div className="space-y-4">
+            {winner && (
+              <GlassCard className="space-y-3 border-amber-400/40 bg-amber-500/10 text-center">
+                <div className="flex items-center justify-center gap-2 text-sm font-bold text-amber-200">
+                  <Sparkles className="h-4 w-4" />
+                  <span>{winnerLabel[winner]}</span>
+                </div>
+                <TactileButton
+                  variant="primary"
+                  size="md"
+                  onClick={handleRevealAll}
+                  className="w-full"
+                >
+                  ดูเฉลยทั้งหมด
+                </TactileButton>
+              </GlassCard>
+            )}
+
+            {mrWhiteGuessResult === "wrong" && !winner && (
+              <p className="rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-center text-xs text-zinc-300">
+                Mr. White ทายผิด — เกมดำเนินต่อ
+              </p>
+            )}
+
             {/* Discussion Timer */}
             <GlassCard className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -673,10 +809,16 @@ export default function UndercoverPage() {
                   <Timer className="h-5 w-5" />
                 </div>
                 <div>
-                  <div className="text-xs text-zinc-400">เวลาพูดคุย & โหวต</div>
+                  <div className="text-xs text-zinc-400">
+                    {discussSeconds === 0 ? "หมดเวลา! โหวตได้เลย" : "เวลาพูดคุย & โหวต"}
+                  </div>
                   <div
                     className={`font-mono text-2xl font-bold ${
-                      discussSeconds <= 15 ? "text-rose-400" : "text-zinc-50"
+                      discussSeconds === 0
+                        ? "animate-pulse text-rose-400"
+                        : discussSeconds <= 15
+                        ? "text-rose-400"
+                        : "text-zinc-50"
                     }`}
                   >
                     {formatTime(discussSeconds)}
@@ -686,18 +828,23 @@ export default function UndercoverPage() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setTimerRunning((r) => !r)}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 bg-white/8 text-zinc-100 active:scale-95 cursor-pointer"
-                  aria-label={timerRunning ? "หยุดเวลา" : "เดินเวลา"}
+                  disabled={discussSeconds === 0 || !!winner}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/12 bg-white/8 text-zinc-100 active:scale-95 cursor-pointer disabled:opacity-40"
+                  aria-label={timerActive ? "หยุดเวลา" : "เดินเวลา"}
                 >
-                  {timerRunning ? (
+                  {timerActive ? (
                     <Pause className="h-4 w-4" />
                   ) : (
                     <Play className="h-4 w-4" />
                   )}
                 </button>
                 <button
-                  onClick={() => setDiscussSeconds((s) => s + 60)}
-                  className="h-10 rounded-xl border border-white/12 bg-white/8 px-3 text-xs font-medium text-zinc-200 active:scale-95 cursor-pointer"
+                  onClick={() => {
+                    setDiscussSeconds((s) => s + 60);
+                    setTimerRunning(true);
+                  }}
+                  disabled={!!winner}
+                  className="h-10 rounded-xl border border-white/12 bg-white/8 px-3 text-xs font-medium text-zinc-200 active:scale-95 cursor-pointer disabled:opacity-40"
                 >
                   +1 นาที
                 </button>
@@ -776,6 +923,11 @@ export default function UndercoverPage() {
       {phase === "reveal" && activePair && (
         <div className="flex flex-1 flex-col justify-between gap-5">
           <div className="space-y-4">
+            {winner && (
+              <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-center text-sm font-bold text-amber-200">
+                {winnerLabel[winner]}
+              </div>
+            )}
             <GlassCard className="space-y-3 border-emerald-500/25">
               <div className="text-center text-xs font-semibold uppercase tracking-wider text-zinc-400">
                 เฉลยคำศัพท์รอบนี้ ({activePair.category})
@@ -847,6 +999,63 @@ export default function UndercoverPage() {
           </div>
         </div>
       )}
+
+      {/* Mr. White last-chance guess */}
+      <AnimatePresence>
+        {phase === "discuss" && mrWhiteGuessPlayer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-4 backdrop-blur-sm sm:items-center"
+          >
+            <motion.div
+              initial={{ y: 40, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 40, opacity: 0 }}
+              className="w-full max-w-md space-y-4 rounded-3xl border border-white/15 bg-zinc-950 p-5 text-center shadow-2xl"
+            >
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-white/20 bg-white/10 text-zinc-100">
+                <Ghost className="h-7 w-7" />
+              </div>
+              <div>
+                <h3 className="text-lg font-semibold text-zinc-50">
+                  {mrWhiteGuessPlayer.name} คือ Mr. White!
+                </h3>
+                <p className="mt-1 text-xs text-zinc-400">
+                  มีโอกาสสุดท้าย — ทายคำของ Civilian ให้ถูกจะชนะทันที
+                </p>
+              </div>
+              <input
+                type="text"
+                autoFocus
+                value={mrWhiteGuessInput}
+                onChange={(e) => setMrWhiteGuessInput(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && submitMrWhiteGuess()}
+                placeholder="พิมพ์คำที่คิดว่าใช่..."
+                className="h-12 w-full rounded-2xl border border-white/12 bg-white/5 px-4 text-center text-base text-zinc-50 placeholder:text-zinc-500 focus:border-emerald-500/60 focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <TactileButton
+                  variant="secondary"
+                  size="md"
+                  onClick={() => submitMrWhiteGuess(true)}
+                >
+                  ยอมแพ้
+                </TactileButton>
+                <TactileButton
+                  variant="emerald"
+                  size="md"
+                  disabled={!mrWhiteGuessInput.trim()}
+                  onClick={() => submitMrWhiteGuess()}
+                >
+                  ส่งคำตอบ
+                </TactileButton>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </main>
   );
 }

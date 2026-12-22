@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ClientOnly } from "@/components/ClientOnly";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TactileButton } from "@/components/ui/TactileButton";
 import { type GuessWordCategory } from "@/data/words";
@@ -28,6 +29,15 @@ import {
 import { fireFestiveConfetti } from "@/lib/confetti";
 
 type Phase = "setup" | "ready" | "playing" | "result";
+type TurnOutcome = "won" | "gave-up" | "timeout";
+
+const MAX_MINUTES = 60;
+
+function clampInt(raw: string, min: number, max: number): number {
+  const n = parseInt(raw || "0", 10);
+  if (Number.isNaN(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}
 
 const TIMER_PRESETS = [
   { label: "1 นาที", seconds: 60 },
@@ -37,6 +47,14 @@ const TIMER_PRESETS = [
 ];
 
 export default function GuessTheWordPage() {
+  return (
+    <ClientOnly>
+      <GuessTheWordGame />
+    </ClientOnly>
+  );
+}
+
+function GuessTheWordGame() {
   const [categories, setCategories] = useState<GuessWordCategory[]>(() =>
     loadGuessCategories()
   );
@@ -54,7 +72,10 @@ export default function GuessTheWordPage() {
   const [timeLeft, setTimeLeft] = useState<number>(120);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [timerPaused, setTimerPaused] = useState<boolean>(false);
-  const [turnOutcome, setTurnOutcome] = useState<"won" | "lost">("won");
+  const [turnOutcome, setTurnOutcome] = useState<TurnOutcome>("won");
+  const elapsedRef = useRef(0);
+  // Words already shown this session per category, to avoid repeats
+  const usedWordsRef = useRef<Map<string, Set<string>>>(new Map());
 
   // Word Editor modal state
   const [isEditorOpen, setIsEditorOpen] = useState(false);
@@ -67,21 +88,21 @@ export default function GuessTheWordPage() {
     [categories, selectedCategoryId]
   );
 
-  // Countdown / Elapsed timer during active turn
+  // Count-up timer; remaining time is derived from elapsed seconds.
   useEffect(() => {
     if (phase !== "playing" || timerPaused) return;
     const id = window.setInterval(() => {
-      setElapsedSeconds((e) => e + 1);
+      const next = elapsedRef.current + 1;
+      elapsedRef.current = next;
+      setElapsedSeconds(next);
       if (durationSeconds > 0) {
-        setTimeLeft((prev) => {
-          if (prev <= 1) {
-            window.clearInterval(id);
-            setTurnOutcome("lost");
-            setPhase("result");
-            return 0;
-          }
-          return prev - 1;
-        });
+        setTimeLeft(Math.max(0, durationSeconds - next));
+        if (next >= durationSeconds) {
+          window.clearInterval(id);
+          setTurnOutcome("timeout");
+          setPhase("result");
+          navigator.vibrate?.([200, 100, 200]);
+        }
       }
     }, 1000);
     return () => window.clearInterval(id);
@@ -94,45 +115,64 @@ export default function GuessTheWordPage() {
   };
 
   const applyCustomTimer = (minStr: string, secStr: string) => {
-    setCustomMinutes(minStr);
-    setCustomSeconds(secStr);
-    const mins = Math.max(0, parseInt(minStr || "0", 10) || 0);
-    const secs = Math.max(0, Math.min(59, parseInt(secStr || "0", 10) || 0));
-    setDurationSeconds(mins * 60 + secs);
+    const cleanMin = minStr.replace(/\D/g, "").slice(0, 2);
+    const cleanSec = secStr.replace(/\D/g, "").slice(0, 2);
+    setCustomMinutes(cleanMin);
+    setCustomSeconds(cleanSec);
+    const mins = clampInt(cleanMin, 0, MAX_MINUTES);
+    const secs = clampInt(cleanSec, 0, 59);
+    setDurationSeconds(Math.min(MAX_MINUTES * 60, mins * 60 + secs));
+  };
+
+  // Show the clamped/normalised value once the user leaves the field
+  const normalizeCustomInputs = () => {
+    setCustomMinutes(String(Math.floor(durationSeconds / 60)));
+    setCustomSeconds(String(durationSeconds % 60));
   };
 
   const pickRandomWord = (exclude?: string): string => {
     const pool = activeCategory?.words ?? [];
-    if (pool.length === 0) return "";
+    if (!activeCategory || pool.length === 0) return "";
     if (pool.length === 1) return pool[0];
-    let picked = pool[Math.floor(Math.random() * pool.length)];
-    if (exclude && picked === exclude) {
-      picked = pool[(pool.indexOf(picked) + 1) % pool.length];
+
+    const used =
+      usedWordsRef.current.get(activeCategory.id) ?? new Set<string>();
+    let candidates = pool.filter((w) => !used.has(w) && w !== exclude);
+    if (candidates.length === 0) {
+      // Every word has been shown — start a fresh cycle
+      used.clear();
+      candidates = pool.filter((w) => w !== exclude);
     }
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    used.add(picked);
+    usedWordsRef.current.set(activeCategory.id, used);
     return picked;
+  };
+
+  const resetTimerState = () => {
+    elapsedRef.current = 0;
+    setTimeLeft(durationSeconds);
+    setElapsedSeconds(0);
+    setTimerPaused(false);
   };
 
   const prepareTurn = () => {
     if (!activeCategory || activeCategory.words.length === 0) return;
     setCurrentWord(pickRandomWord(currentWord));
-    setTimeLeft(durationSeconds);
-    setElapsedSeconds(0);
-    setTimerPaused(false);
+    resetTimerState();
     setPhase("ready");
   };
 
   const revealAndStartTurn = () => {
-    setTimeLeft(durationSeconds);
-    setElapsedSeconds(0);
-    setTimerPaused(false);
+    resetTimerState();
     setPhase("playing");
   };
 
   const rerollWord = () => {
-    setCurrentWord((prev) => pickRandomWord(prev));
+    setCurrentWord(pickRandomWord(currentWord));
   };
 
-  const finishTurn = (outcome: "won" | "lost") => {
+  const finishTurn = (outcome: TurnOutcome) => {
     setTurnOutcome(outcome);
     setPhase("result");
     if (outcome === "won") {
@@ -312,31 +352,34 @@ export default function GuessTheWordPage() {
                 </span>
                 <div className="flex flex-1 items-center gap-1.5">
                   <input
-                    type="number"
-                    min={0}
-                    max={60}
+                    type="text"
+                    inputMode="numeric"
                     value={customMinutes}
                     onChange={(e) =>
                       applyCustomTimer(e.target.value, customSeconds)
                     }
+                    onBlur={normalizeCustomInputs}
                     className="h-10 w-full rounded-xl border border-white/12 bg-white/5 px-3 text-center font-mono text-sm text-zinc-50 focus:border-emerald-500/60 focus:outline-none"
                   />
                   <span className="text-xs text-zinc-400">นาที</span>
                 </div>
                 <div className="flex flex-1 items-center gap-1.5">
                   <input
-                    type="number"
-                    min={0}
-                    max={59}
+                    type="text"
+                    inputMode="numeric"
                     value={customSeconds}
                     onChange={(e) =>
                       applyCustomTimer(customMinutes, e.target.value)
                     }
+                    onBlur={normalizeCustomInputs}
                     className="h-10 w-full rounded-xl border border-white/12 bg-white/5 px-3 text-center font-mono text-sm text-zinc-50 focus:border-emerald-500/60 focus:outline-none"
                   />
                   <span className="text-xs text-zinc-400">วินาที</span>
                 </div>
               </div>
+              <p className="text-[11px] text-zinc-500">
+                สูงสุด {MAX_MINUTES} นาที · ตั้ง 0 นาที 0 วินาที = ไม่จับเวลา (นับเวลาที่ใช้แทน)
+              </p>
             </GlassCard>
           </div>
 
@@ -474,7 +517,7 @@ export default function GuessTheWordPage() {
             <TactileButton
               variant="danger"
               size="xl"
-              onClick={() => finishTurn("lost")}
+              onClick={() => finishTurn("gave-up")}
               className="h-20 flex-col gap-1"
             >
               <X className="h-6 w-6" />
@@ -515,7 +558,7 @@ export default function GuessTheWordPage() {
                 <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   {turnOutcome === "won"
                     ? "สุดยอด! ทายถูกในตานี้"
-                    : durationSeconds > 0 && timeLeft === 0
+                    : turnOutcome === "timeout"
                     ? "หมดเวลา!"
                     : "ยอมแพ้ในตานี้"}
                 </p>

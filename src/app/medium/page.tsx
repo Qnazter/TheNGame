@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
@@ -14,6 +14,7 @@ import {
   Zap,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { ClientOnly } from "@/components/ClientOnly";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TactileButton } from "@/components/ui/TactileButton";
 import { loadMediumWords, loadSavedFriends } from "@/lib/storage";
@@ -31,18 +32,38 @@ const ROUND_POINTS = [
   { round: 2, label: "รอบ 2", points: 2 },
   { round: 3, label: "รอบ 3", points: 1 },
 ];
+const MAX_ROUND = ROUND_POINTS.length;
+const TRANSITION_MS = 650;
 
-function pickTwoWords(words: string[]): [string, string] {
-  if (words.length < 2) return ["คริสต์มาส", "ของขวัญ"];
-  const i = Math.floor(Math.random() * words.length);
-  let j = Math.floor(Math.random() * words.length);
-  while (j === i) {
-    j = Math.floor(Math.random() * words.length);
+function pickTwoWords(
+  words: string[],
+  previous?: [string, string]
+): [string, string] | null {
+  const unique = Array.from(new Set(words.map((w) => w.trim()).filter(Boolean)));
+  if (unique.length < 2) return null;
+  const prevKey = previous ? [...previous].sort().join("|") : "";
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const i = Math.floor(Math.random() * unique.length);
+    let j = Math.floor(Math.random() * (unique.length - 1));
+    if (j >= i) j += 1;
+    const pair: [string, string] = [unique[i], unique[j]];
+    // Avoid showing the exact same pair twice in a row (when possible)
+    if (unique.length === 2 || [...pair].sort().join("|") !== prevKey) {
+      return pair;
+    }
   }
-  return [words[i], words[j]];
+  return [unique[0], unique[1]];
 }
 
 export default function MediumPage() {
+  return (
+    <ClientOnly>
+      <MediumGame />
+    </ClientOnly>
+  );
+}
+
+function MediumGame() {
   const [words] = useState<string[]>(() => loadMediumWords());
   const [savedFriends] = useState<string[]>(() => loadSavedFriends());
   const [teams, setTeams] = useState<Team[]>([
@@ -52,25 +73,43 @@ export default function MediumPage() {
   const [activeTeamId, setActiveTeamId] = useState("team-1");
   const [teamInput, setTeamInput] = useState("");
 
-  const [pair, setPair] = useState<[string, string]>(() => [
-    words[0] ?? "คริสต์มาส",
-    words[1] ?? "ของขวัญ",
-  ]);
+  // Rendered client-only, so randomising in the initializer is hydration-safe
+  const [pair, setPair] = useState<[string, string] | null>(() =>
+    pickTwoWords(words)
+  );
+  const [round, setRound] = useState(1);
   const [cardKey, setCardKey] = useState(0);
   const [lastFeedback, setLastFeedback] = useState<string | null>(null);
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const transitionRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const raf = window.requestAnimationFrame(() => {
-      setPair(pickTwoWords(words));
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [words]);
+    return () => {
+      if (transitionRef.current) window.clearTimeout(transitionRef.current);
+    };
+  }, []);
 
   const activeTeam = teams.find((t) => t.id === activeTeamId) ?? teams[0];
+  const currentRound = ROUND_POINTS[round - 1];
+  const hasEnoughWords = pair !== null;
+
+  const showNewPair = () => {
+    setPair((prev) => pickTwoWords(words, prev ?? undefined));
+    setRound(1);
+    setCardKey((k) => k + 1);
+  };
 
   const drawNewWords = () => {
-    setPair(pickTwoWords(words));
-    setCardKey((k) => k + 1);
+    if (isTransitioning) return;
+    showNewPair();
+    setLastFeedback(null);
+  };
+
+  const selectTeam = (id: string) => {
+    if (id === activeTeamId) return;
+    setActiveTeamId(id);
+    // A new pair starts fresh for the newly selected team
+    setRound(1);
     setLastFeedback(null);
   };
 
@@ -78,7 +117,8 @@ export default function MediumPage() {
     setTeamInput((prev) => {
       const trimmed = prev.trim();
       if (!trimmed) return friendName;
-      if (trimmed.includes(friendName)) return prev;
+      const members = trimmed.split("-").map((m) => m.trim());
+      if (members.includes(friendName)) return prev;
       return `${trimmed} - ${friendName}`;
     });
   };
@@ -93,38 +133,60 @@ export default function MediumPage() {
       matches: 0,
     };
     setTeams((prev) => [...prev, newTeam]);
-    setActiveTeamId(newTeam.id);
+    selectTeam(newTeam.id);
     setTeamInput("");
   };
 
   const removeTeam = (id: string) => {
-    if (teams.length <= 1) return;
+    if (teams.length <= 1 || isTransitioning) return;
     const filtered = teams.filter((t) => t.id !== id);
     setTeams(filtered);
     if (activeTeamId === id) {
-      setActiveTeamId(filtered[0].id);
+      selectTeam(filtered[0].id);
     }
   };
 
-  const recordMatch = (round: number, points: number) => {
-    if (!activeTeam) return;
+  const recordMatch = () => {
+    if (!activeTeam || !currentRound || isTransitioning || !hasEnoughWords)
+      return;
+    const { points } = currentRound;
+    const teamId = activeTeam.id;
     setTeams((prev) =>
       prev.map((t) =>
-        t.id === activeTeam.id
+        t.id === teamId
           ? { ...t, score: t.score + points, matches: t.matches + 1 }
           : t
       )
     );
     fireFestiveConfetti();
-    setLastFeedback(`${activeTeam.name} ใจตรงกันในรอบที่ ${round}! (+${points} คะแนน)`);
-    window.setTimeout(() => {
-      setPair(pickTwoWords(words));
-      setCardKey((k) => k + 1);
-    }, 550);
+    setLastFeedback(
+      `${activeTeam.name} ใจตรงกันในรอบที่ ${round}! (+${points} คะแนน)`
+    );
+    // Lock buttons until the next pair appears so taps can't double-score
+    setIsTransitioning(true);
+    transitionRef.current = window.setTimeout(() => {
+      transitionRef.current = null;
+      showNewPair();
+      setIsTransitioning(false);
+    }, TRANSITION_MS);
+  };
+
+  const recordMiss = () => {
+    if (isTransitioning || !hasEnoughWords) return;
+    if (round < MAX_ROUND) {
+      setRound(round + 1);
+      setLastFeedback(
+        `ยังไม่ตรง — ไปรอบที่ ${round + 1} (เหลือ +${ROUND_POINTS[round].points} คะแนน)`
+      );
+      return;
+    }
+    setLastFeedback("ไม่ตรงครบ 3 รอบ — สุ่มคำคู่ใหม่แล้ว");
+    showNewPair();
   };
 
   const resetScores = () => {
     setTeams((prev) => prev.map((t) => ({ ...t, score: 0, matches: 0 })));
+    setRound(1);
     setLastFeedback(null);
   };
 
@@ -164,7 +226,7 @@ export default function MediumPage() {
                 }`}
               >
                 <button
-                  onClick={() => setActiveTeamId(team.id)}
+                  onClick={() => selectTeam(team.id)}
                   className="cursor-pointer"
                 >
                   {team.name}{" "}
@@ -223,7 +285,34 @@ export default function MediumPage() {
         )}
       </section>
 
+      {!hasEnoughWords && (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-center text-xs text-amber-200">
+          คลังคำมีไม่ถึง 2 คำ — เพิ่มคำศัพท์ก่อนเริ่มเล่น
+        </div>
+      )}
+
+      {/* Round indicator */}
+      {hasEnoughWords && (
+        <div className="flex items-center justify-center gap-2">
+          {ROUND_POINTS.map((item) => (
+            <span
+              key={item.round}
+              className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                item.round === round
+                  ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                  : item.round < round
+                  ? "border-white/10 bg-white/[0.03] text-zinc-500 line-through"
+                  : "border-white/10 bg-white/[0.04] text-zinc-400"
+              }`}
+            >
+              {item.label} · +{item.points}
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Dual Word Cards */}
+      {pair && (
       <AnimatePresence mode="wait">
         <motion.div
           key={cardKey}
@@ -258,6 +347,7 @@ export default function MediumPage() {
           </GlassCard>
         </motion.div>
       </AnimatePresence>
+      )}
 
       {lastFeedback && (
         <motion.div
@@ -273,36 +363,50 @@ export default function MediumPage() {
       {/* Action Buttons */}
       <div className="space-y-2.5">
         <p className="text-center text-xs text-zinc-400">
-          บันทึกผลให้ <span className="font-semibold text-zinc-200">{activeTeam?.name}</span> เมื่อพูดคำเชื่อมโยงตรงกัน
+          กำลังเล่น: <span className="font-semibold text-zinc-200">{activeTeam?.name}</span> · รอบที่ {round}/{MAX_ROUND}
         </p>
-        <div className="grid grid-cols-3 gap-2.5">
-          {ROUND_POINTS.map((item) => (
-            <TactileButton
-              key={item.round}
-              variant="emerald"
-              size="lg"
-              onClick={() => recordMatch(item.round, item.points)}
-              className="h-16 flex-col gap-0.5 px-2"
-            >
-              <span className="flex items-center gap-1 text-sm font-bold">
-                <Check className="h-4 w-4 stroke-[2.5]" />
-                {item.label}
-              </span>
-              <span className="font-mono text-[11px] opacity-80">
-                +{item.points} คะแนน
-              </span>
-            </TactileButton>
-          ))}
+        <div className="grid grid-cols-2 gap-2.5">
+          <TactileButton
+            variant="danger"
+            size="lg"
+            onClick={recordMiss}
+            disabled={isTransitioning || !hasEnoughWords}
+            className="h-16 flex-col gap-0.5 px-2"
+          >
+            <span className="flex items-center gap-1 text-sm font-bold">
+              <X className="h-4 w-4 stroke-[2.5]" />
+              ไม่ตรง
+            </span>
+            <span className="text-[11px] opacity-80">
+              {round < MAX_ROUND ? `ไปรอบที่ ${round + 1}` : "สุ่มคู่ใหม่"}
+            </span>
+          </TactileButton>
+          <TactileButton
+            variant="emerald"
+            size="lg"
+            onClick={recordMatch}
+            disabled={isTransitioning || !hasEnoughWords}
+            className="h-16 flex-col gap-0.5 px-2"
+          >
+            <span className="flex items-center gap-1 text-sm font-bold">
+              <Check className="h-4 w-4 stroke-[2.5]" />
+              ใจตรงกัน!
+            </span>
+            <span className="font-mono text-[11px] opacity-80">
+              +{currentRound?.points ?? 0} คะแนน
+            </span>
+          </TactileButton>
         </div>
 
         <TactileButton
           variant="secondary"
-          size="lg"
+          size="md"
           onClick={drawNewWords}
+          disabled={isTransitioning || !hasEnoughWords}
           className="w-full"
         >
           <RefreshCw className="h-4 w-4" />
-          <span>ไม่ตรง / สุ่มคำคู่ใหม่</span>
+          <span>ข้ามคู่นี้ / สุ่มคำคู่ใหม่</span>
         </TactileButton>
       </div>
 

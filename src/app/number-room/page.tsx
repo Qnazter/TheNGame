@@ -22,11 +22,13 @@ import {
 import { PageHeader } from "@/components/ui/PageHeader";
 import { GlassCard } from "@/components/ui/GlassCard";
 import { TactileButton } from "@/components/ui/TactileButton";
+import { ClientOnly } from "@/components/ClientOnly";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
   createRoom,
   drawUniqueNumber,
   joinRoom,
+  leaveRoom as leaveRoomRemote,
   resetRoomNumbers,
   setRoomRevealed,
   subscribeRoom,
@@ -45,6 +47,19 @@ function getOrCreatePlayerId(): string {
   return existing;
 }
 
+const ACTIVE_ROOM_KEY = "then-game:active-room";
+
+function readActiveRoom(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem(ACTIVE_ROOM_KEY);
+}
+
+function writeActiveRoom(code: string | null) {
+  if (typeof window === "undefined") return;
+  if (code) window.sessionStorage.setItem(ACTIVE_ROOM_KEY, code);
+  else window.sessionStorage.removeItem(ACTIVE_ROOM_KEY);
+}
+
 function NumberRoomInner() {
   const searchParams = useSearchParams();
   const initialRoomParam = searchParams.get("room")?.toUpperCase() ?? "";
@@ -55,7 +70,11 @@ function NumberRoomInner() {
   );
   const [playerName, setPlayerName] = useState("");
   const [roomCodeInput, setRoomCodeInput] = useState(initialRoomParam);
-  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
+  // Restored from sessionStorage so a page refresh keeps you in the room
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(() =>
+    readActiveRoom()
+  );
+  const activeRoomRef = useRef<string | null>(activeRoomCode);
   const [room, setRoom] = useState<RoomState | null>(null);
 
   const [error, setError] = useState<string | null>(null);
@@ -69,13 +88,59 @@ function NumberRoomInner() {
   const [copied, setCopied] = useState(false);
   const rollIntervalRef = useRef<number | null>(null);
 
+  const enterRoom = (code: string, initial: RoomState) => {
+    activeRoomRef.current = code;
+    writeActiveRoom(code);
+    setRoom(initial);
+    setActiveRoomCode(code);
+  };
+
+  const exitRoomLocally = () => {
+    activeRoomRef.current = null;
+    writeActiveRoom(null);
+    if (rollIntervalRef.current) {
+      window.clearInterval(rollIntervalRef.current);
+      rollIntervalRef.current = null;
+    }
+    setIsRolling(false);
+    setActiveRoomCode(null);
+    setRoom(null);
+    setRollingDisplay(null);
+  };
+
   useEffect(() => {
     if (!activeRoomCode) return;
-    const unsub = subscribeRoom(activeRoomCode, (nextRoom) => {
-      setRoom(nextRoom);
-    });
+    const code = activeRoomCode;
+    const kick = (message: string) => {
+      activeRoomRef.current = null;
+      writeActiveRoom(null);
+      setActiveRoomCode(null);
+      setRoom(null);
+      setRollingDisplay(null);
+      setError(message);
+    };
+    const unsub = subscribeRoom(
+      code,
+      (nextRoom) => {
+        // Ignore late updates after we've intentionally left this room
+        if (activeRoomRef.current !== code) return;
+        if (!nextRoom) {
+          kick(`ห้อง ${code} ถูกปิดหรือไม่มีอยู่แล้ว`);
+          return;
+        }
+        if (!nextRoom.players[playerId]) {
+          kick(`คุณไม่ได้อยู่ในห้อง ${code} แล้ว กรุณาเข้าร่วมใหม่`);
+          return;
+        }
+        setRoom(nextRoom);
+      },
+      (err) => {
+        if (activeRoomRef.current !== code) return;
+        setError(`การเชื่อมต่อห้องมีปัญหา: ${err.message}`);
+      }
+    );
     return () => unsub();
-  }, [activeRoomCode]);
+  }, [activeRoomCode, playerId]);
 
   useEffect(() => {
     return () => {
@@ -99,8 +164,7 @@ function NumberRoomInner() {
     setLoading(true);
     try {
       const created = await createRoom(playerId, playerName);
-      setRoom(created);
-      setActiveRoomCode(created.code);
+      enterRoom(created.code, created);
       setShowQr(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "สร้างห้องไม่สำเร็จ");
@@ -114,8 +178,7 @@ function NumberRoomInner() {
     setLoading(true);
     try {
       const joined = await joinRoom(roomCodeInput, playerId, playerName);
-      setRoom(joined);
-      setActiveRoomCode(joined.code);
+      enterRoom(joined.code, joined);
       setShowQr(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "เข้าห้องไม่สำเร็จ");
@@ -160,15 +223,25 @@ function NumberRoomInner() {
 
   const handleResetAll = async () => {
     if (!room) return;
+    setError(null);
     setRollingDisplay(null);
-    await resetRoomNumbers(room.code);
+    try {
+      await resetRoomNumbers(room.code);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "รีเซ็ตเลขไม่สำเร็จ");
+    }
   };
 
   const handleToggleReveal = async () => {
     if (!room) return;
+    setError(null);
     const next = !room.revealed;
-    await setRoomRevealed(room.code, next);
-    if (next) fireFestiveConfetti();
+    try {
+      await setRoomRevealed(room.code, next);
+      if (next) fireFestiveConfetti();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "เปิด/ซ่อนเฉลยไม่สำเร็จ");
+    }
   };
 
   const handleCopyCode = async () => {
@@ -182,11 +255,17 @@ function NumberRoomInner() {
     }
   };
 
-  const leaveRoom = () => {
-    setActiveRoomCode(null);
-    setRoom(null);
-    setRollingDisplay(null);
+  const leaveRoom = async () => {
+    const code = activeRoomCode;
+    exitRoomLocally();
     setError(null);
+    if (!code) return;
+    try {
+      // Remove ourselves so our number frees up; host passes to next player
+      await leaveRoomRemote(code, playerId);
+    } catch {
+      // Leaving is best-effort; local state is already cleared
+    }
   };
 
   const myPlayer = room?.players[playerId];
@@ -241,7 +320,11 @@ function NumberRoomInner() {
         )}
       </div>
 
-      {!room ? (
+      {activeRoomCode && !room ? (
+        <div className="flex flex-1 items-center justify-center text-sm text-zinc-400">
+          กำลังเชื่อมต่อห้อง {activeRoomCode}...
+        </div>
+      ) : !room ? (
         /* Lobby: Create or Join */
         <div className="flex flex-1 flex-col justify-between gap-5">
           <div className="space-y-5">
@@ -540,7 +623,9 @@ export default function NumberRoomPage() {
         </div>
       }
     >
-      <NumberRoomInner />
+      <ClientOnly>
+        <NumberRoomInner />
+      </ClientOnly>
     </Suspense>
   );
 }

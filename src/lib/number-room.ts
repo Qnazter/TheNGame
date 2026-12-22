@@ -1,9 +1,9 @@
 import {
+  deleteField,
   doc,
   getDoc,
   onSnapshot,
   runTransaction,
-  setDoc,
   updateDoc,
 } from "firebase/firestore";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase";
@@ -26,6 +26,7 @@ export interface RoomState {
 
 const LOCAL_PREFIX = "then-game:room:";
 const CHANNEL_NAME = "then-game:room-sync";
+const MAX_CODE_ATTEMPTS = 8;
 
 function generateRoomCode(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -34,6 +35,32 @@ function generateRoomCode(): string {
     code += chars[Math.floor(Math.random() * chars.length)];
   }
   return code;
+}
+
+function getDb() {
+  const db = getFirestoreDb();
+  return db && isFirebaseConfigured ? db : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Local Demo Mode helpers                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Serialises read-modify-write on localStorage across tabs using the
+ * Web Locks API, so two tabs drawing at the same time cannot both get
+ * the same number or overwrite each other's writes.
+ */
+async function withLocalLock<T>(
+  name: string,
+  fn: () => T | Promise<T>
+): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks?.request) {
+    return navigator.locks.request(`${LOCAL_PREFIX}lock:${name}`, () =>
+      fn()
+    ) as Promise<T>;
+  }
+  return fn();
 }
 
 function readLocalRoom(code: string): RoomState | null {
@@ -46,6 +73,16 @@ function readLocalRoom(code: string): RoomState | null {
   }
 }
 
+function broadcast(code: string, room: RoomState | null) {
+  try {
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.postMessage({ code, room });
+    channel.close();
+  } catch {
+    // BroadcastChannel unsupported
+  }
+}
+
 function writeLocalRoom(room: RoomState): void {
   if (typeof window === "undefined") return;
   try {
@@ -53,13 +90,25 @@ function writeLocalRoom(room: RoomState): void {
       `${LOCAL_PREFIX}${room.code}`,
       JSON.stringify(room)
     );
-    const channel = new BroadcastChannel(CHANNEL_NAME);
-    channel.postMessage({ code: room.code, room });
-    channel.close();
   } catch {
     // Ignore storage errors
   }
+  broadcast(room.code, room);
 }
+
+function removeLocalRoom(code: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(`${LOCAL_PREFIX}${code}`);
+  } catch {
+    // Ignore storage errors
+  }
+  broadcast(code, null);
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared logic                                                        */
+/* ------------------------------------------------------------------ */
 
 function pickAvailableNumber(players: Record<string, RoomPlayer>): number {
   const used = new Set<number>();
@@ -78,35 +127,72 @@ function pickAvailableNumber(players: Record<string, RoomPlayer>): number {
   return available[Math.floor(Math.random() * available.length)];
 }
 
-export async function createRoom(
+function pickNextHost(
+  players: Record<string, RoomPlayer>
+): string | null {
+  const sorted = Object.values(players).sort((a, b) => a.joinedAt - b.joinedAt);
+  return sorted[0]?.id ?? null;
+}
+
+function buildInitialRoom(
+  code: string,
   hostId: string,
   hostName: string
-): Promise<RoomState> {
-  const code = generateRoomCode();
-  const initialRoom: RoomState = {
+): RoomState {
+  const now = Date.now();
+  return {
     code,
     hostId,
     revealed: false,
     round: 1,
-    updatedAt: Date.now(),
+    updatedAt: now,
     players: {
       [hostId]: {
         id: hostId,
         name: hostName.trim() || "Host",
         number: null,
-        joinedAt: Date.now(),
+        joinedAt: now,
       },
     },
   };
+}
 
-  const db = getFirestoreDb();
-  if (db && isFirebaseConfigured) {
-    await setDoc(doc(db, "rooms", code), initialRoom);
-    return initialRoom;
+/* ------------------------------------------------------------------ */
+/* Public API                                                          */
+/* ------------------------------------------------------------------ */
+
+export async function createRoom(
+  hostId: string,
+  hostName: string
+): Promise<RoomState> {
+  const db = getDb();
+
+  for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
+    const code = generateRoomCode();
+    const room = buildInitialRoom(code, hostId, hostName);
+
+    if (db) {
+      const ref = doc(db, "rooms", code);
+      // Never overwrite an existing room that happens to share the code
+      const created = await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (snap.exists()) return false;
+        tx.set(ref, room);
+        return true;
+      });
+      if (created) return room;
+      continue;
+    }
+
+    const created = await withLocalLock(code, () => {
+      if (readLocalRoom(code)) return false;
+      writeLocalRoom(room);
+      return true;
+    });
+    if (created) return room;
   }
 
-  writeLocalRoom(initialRoom);
-  return initialRoom;
+  throw new Error("สร้างรหัสห้องไม่สำเร็จ กรุณาลองใหม่อีกครั้ง");
 }
 
 export async function joinRoom(
@@ -120,8 +206,8 @@ export async function joinRoom(
   const cleanName = playerName.trim();
   if (!cleanName) throw new Error("กรุณากรอกชื่อของคุณ");
 
-  const db = getFirestoreDb();
-  if (db && isFirebaseConfigured) {
+  const db = getDb();
+  if (db) {
     const ref = doc(db, "rooms", code);
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -145,38 +231,92 @@ export async function joinRoom(
     };
   }
 
-  const local = readLocalRoom(code);
-  if (!local) {
-    throw new Error(
-      `ไม่พบห้องรหัส "${code}" (โหมด Demo ซิงก์เฉพาะเบราว์เซอร์เดียวกัน)`
-    );
-  }
-  const prevPlayer = local.players[playerId];
-  const updated: RoomState = {
-    ...local,
-    updatedAt: Date.now(),
-    players: {
-      ...local.players,
-      [playerId]: {
-        id: playerId,
-        name: cleanName,
-        number: prevPlayer?.number ?? null,
-        joinedAt: prevPlayer?.joinedAt ?? Date.now(),
+  return withLocalLock(code, () => {
+    const local = readLocalRoom(code);
+    if (!local) {
+      throw new Error(
+        `ไม่พบห้องรหัส "${code}" (โหมด Demo ซิงก์เฉพาะเบราว์เซอร์เดียวกัน)`
+      );
+    }
+    const prevPlayer = local.players[playerId];
+    const updated: RoomState = {
+      ...local,
+      updatedAt: Date.now(),
+      players: {
+        ...local.players,
+        [playerId]: {
+          id: playerId,
+          name: cleanName,
+          number: prevPlayer?.number ?? null,
+          joinedAt: prevPlayer?.joinedAt ?? Date.now(),
+        },
       },
-    },
-  };
-  writeLocalRoom(updated);
-  return updated;
+    };
+    writeLocalRoom(updated);
+    return updated;
+  });
+}
+
+export async function leaveRoom(
+  code: string,
+  playerId: string
+): Promise<void> {
+  const db = getDb();
+  if (db) {
+    const ref = doc(db, "rooms", code);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) return;
+      const room = snap.data() as RoomState;
+      if (!room.players[playerId]) return;
+
+      const remaining = { ...room.players };
+      delete remaining[playerId];
+
+      if (Object.keys(remaining).length === 0) {
+        tx.delete(ref);
+        return;
+      }
+      const nextHost =
+        room.hostId === playerId ? pickNextHost(remaining) : room.hostId;
+      tx.update(ref, {
+        [`players.${playerId}`]: deleteField(),
+        hostId: nextHost,
+        updatedAt: Date.now(),
+      });
+    });
+    return;
+  }
+
+  await withLocalLock(code, () => {
+    const local = readLocalRoom(code);
+    if (!local || !local.players[playerId]) return;
+    const remaining = { ...local.players };
+    delete remaining[playerId];
+    if (Object.keys(remaining).length === 0) {
+      removeLocalRoom(code);
+      return;
+    }
+    writeLocalRoom({
+      ...local,
+      players: remaining,
+      hostId:
+        local.hostId === playerId
+          ? pickNextHost(remaining) ?? local.hostId
+          : local.hostId,
+      updatedAt: Date.now(),
+    });
+  });
 }
 
 export async function drawUniqueNumber(
   code: string,
   playerId: string
 ): Promise<number> {
-  const db = getFirestoreDb();
-  if (db && isFirebaseConfigured) {
+  const db = getDb();
+  if (db) {
     const ref = doc(db, "rooms", code);
-    const assigned = await runTransaction(db, async (tx) => {
+    return runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists()) {
         throw new Error("ไม่พบห้องนี้แล้ว");
@@ -196,42 +336,46 @@ export async function drawUniqueNumber(
       });
       return picked;
     });
-    return assigned;
   }
 
-  const local = readLocalRoom(code);
-  if (!local) throw new Error("ไม่พบห้องนี้แล้ว");
-  const player = local.players[playerId];
-  if (!player) throw new Error("คุณยังไม่ได้เข้าร่วมห้องนี้");
-  if (typeof player.number === "number") return player.number;
+  return withLocalLock(code, () => {
+    const local = readLocalRoom(code);
+    if (!local) throw new Error("ไม่พบห้องนี้แล้ว");
+    const player = local.players[playerId];
+    if (!player) throw new Error("คุณยังไม่ได้เข้าร่วมห้องนี้");
+    if (typeof player.number === "number") return player.number;
 
-  const picked = pickAvailableNumber(local.players);
-  const updated: RoomState = {
-    ...local,
-    updatedAt: Date.now(),
-    players: {
-      ...local.players,
-      [playerId]: { ...player, number: picked },
-    },
-  };
-  writeLocalRoom(updated);
-  return picked;
+    const picked = pickAvailableNumber(local.players);
+    writeLocalRoom({
+      ...local,
+      updatedAt: Date.now(),
+      players: {
+        ...local.players,
+        [playerId]: { ...player, number: picked },
+      },
+    });
+    return picked;
+  });
 }
 
 export async function resetRoomNumbers(code: string): Promise<void> {
-  const db = getFirestoreDb();
-  if (db && isFirebaseConfigured) {
+  const resetPlayers = (players: Record<string, RoomPlayer>) => {
+    const out: Record<string, RoomPlayer> = {};
+    for (const [pid, p] of Object.entries(players)) {
+      out[pid] = { ...p, number: null };
+    }
+    return out;
+  };
+
+  const db = getDb();
+  if (db) {
     const ref = doc(db, "rooms", code);
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
-      if (!snap.exists()) return;
+      if (!snap.exists()) throw new Error("ไม่พบห้องนี้แล้ว");
       const room = snap.data() as RoomState;
-      const resetPlayers: Record<string, RoomPlayer> = {};
-      for (const [pid, p] of Object.entries(room.players)) {
-        resetPlayers[pid] = { ...p, number: null };
-      }
       tx.update(ref, {
-        players: resetPlayers,
+        players: resetPlayers(room.players),
         revealed: false,
         round: (room.round ?? 1) + 1,
         updatedAt: Date.now(),
@@ -240,18 +384,16 @@ export async function resetRoomNumbers(code: string): Promise<void> {
     return;
   }
 
-  const local = readLocalRoom(code);
-  if (!local) return;
-  const resetPlayers: Record<string, RoomPlayer> = {};
-  for (const [pid, p] of Object.entries(local.players)) {
-    resetPlayers[pid] = { ...p, number: null };
-  }
-  writeLocalRoom({
-    ...local,
-    players: resetPlayers,
-    revealed: false,
-    round: (local.round ?? 1) + 1,
-    updatedAt: Date.now(),
+  await withLocalLock(code, () => {
+    const local = readLocalRoom(code);
+    if (!local) throw new Error("ไม่พบห้องนี้แล้ว");
+    writeLocalRoom({
+      ...local,
+      players: resetPlayers(local.players),
+      revealed: false,
+      round: (local.round ?? 1) + 1,
+      updatedAt: Date.now(),
+    });
   });
 }
 
@@ -259,8 +401,8 @@ export async function setRoomRevealed(
   code: string,
   revealed: boolean
 ): Promise<void> {
-  const db = getFirestoreDb();
-  if (db && isFirebaseConfigured) {
+  const db = getDb();
+  if (db) {
     await updateDoc(doc(db, "rooms", code), {
       revealed,
       updatedAt: Date.now(),
@@ -268,41 +410,57 @@ export async function setRoomRevealed(
     return;
   }
 
-  const local = readLocalRoom(code);
-  if (!local) return;
-  writeLocalRoom({ ...local, revealed, updatedAt: Date.now() });
+  await withLocalLock(code, () => {
+    const local = readLocalRoom(code);
+    if (!local) throw new Error("ไม่พบห้องนี้แล้ว");
+    writeLocalRoom({ ...local, revealed, updatedAt: Date.now() });
+  });
 }
 
 export function subscribeRoom(
   code: string,
-  onUpdate: (room: RoomState | null) => void
+  onUpdate: (room: RoomState | null) => void,
+  onError?: (error: Error) => void
 ): () => void {
-  const db = getFirestoreDb();
-  if (db && isFirebaseConfigured) {
-    return onSnapshot(doc(db, "rooms", code), (snap) => {
-      onUpdate(snap.exists() ? (snap.data() as RoomState) : null);
-    });
+  const db = getDb();
+  if (db) {
+    return onSnapshot(
+      doc(db, "rooms", code),
+      (snap) => {
+        onUpdate(snap.exists() ? (snap.data() as RoomState) : null);
+      },
+      (err) => onError?.(err)
+    );
   }
 
   // Local Demo Mode subscription via BroadcastChannel + storage event
   onUpdate(readLocalRoom(code));
 
-  const channel = new BroadcastChannel(CHANNEL_NAME);
-  channel.onmessage = (event) => {
-    if (event.data?.code === code) {
-      onUpdate(event.data.room as RoomState);
-    }
-  };
+  let channel: BroadcastChannel | null = null;
+  try {
+    channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.onmessage = (event) => {
+      if (event.data?.code === code) {
+        onUpdate((event.data.room as RoomState | null) ?? null);
+      }
+    };
+  } catch {
+    channel = null;
+  }
 
   const handleStorage = (e: StorageEvent) => {
     if (e.key === `${LOCAL_PREFIX}${code}`) {
-      onUpdate(e.newValue ? (JSON.parse(e.newValue) as RoomState) : null);
+      try {
+        onUpdate(e.newValue ? (JSON.parse(e.newValue) as RoomState) : null);
+      } catch {
+        onUpdate(null);
+      }
     }
   };
   window.addEventListener("storage", handleStorage);
 
   return () => {
-    channel.close();
+    channel?.close();
     window.removeEventListener("storage", handleStorage);
   };
 }
