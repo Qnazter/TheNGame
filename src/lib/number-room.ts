@@ -7,6 +7,7 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase";
+import { DEFAULT_NUMBER_ROOM_PROMPTS } from "@/data/words";
 
 export interface RoomPlayer {
   id: string;
@@ -15,11 +16,18 @@ export interface RoomPlayer {
   joinedAt: number;
 }
 
+export interface RoomPrompt {
+  topic: string;
+  lowLabel: string;
+  highLabel: string;
+}
+
 export interface RoomState {
   code: string;
   hostId: string;
   revealed: boolean;
   round: number;
+  prompt?: RoomPrompt | null;
   players: Record<string, RoomPlayer>;
   updatedAt: number;
 }
@@ -134,6 +142,19 @@ function pickNextHost(
   return sorted[0]?.id ?? null;
 }
 
+function pickRandomPrompt(): RoomPrompt | null {
+  if (DEFAULT_NUMBER_ROOM_PROMPTS.length === 0) return null;
+  const item =
+    DEFAULT_NUMBER_ROOM_PROMPTS[
+      Math.floor(Math.random() * DEFAULT_NUMBER_ROOM_PROMPTS.length)
+    ];
+  return {
+    topic: item.topic,
+    lowLabel: item.lowLabel,
+    highLabel: item.highLabel,
+  };
+}
+
 function buildInitialRoom(
   code: string,
   hostId: string,
@@ -145,6 +166,7 @@ function buildInitialRoom(
     hostId,
     revealed: false,
     round: 1,
+    prompt: pickRandomPrompt(),
     updatedAt: now,
     players: {
       [hostId]: {
@@ -414,6 +436,26 @@ export async function setRoomRevealed(
     const local = readLocalRoom(code);
     if (!local) throw new Error("ไม่พบห้องนี้แล้ว");
     writeLocalRoom({ ...local, revealed, updatedAt: Date.now() });
+  });
+}
+
+export async function setRoomPrompt(
+  code: string,
+  prompt: RoomPrompt | null
+): Promise<void> {
+  const db = getDb();
+  if (db) {
+    await updateDoc(doc(db, "rooms", code), {
+      prompt,
+      updatedAt: Date.now(),
+    });
+    return;
+  }
+
+  await withLocalLock(code, () => {
+    const local = readLocalRoom(code);
+    if (!local) throw new Error("ไม่พบห้องนี้แล้ว");
+    writeLocalRoom({ ...local, prompt, updatedAt: Date.now() });
   });
 }
 

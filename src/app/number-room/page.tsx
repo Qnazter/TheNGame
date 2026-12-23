@@ -9,11 +9,14 @@ import {
   Copy,
   Crown,
   Dices,
+  Edit3,
   Eye,
   EyeOff,
   LogOut,
+  MessageSquareQuote,
   QrCode,
   RotateCcw,
+  Shuffle,
   Sparkles,
   Users,
   Wifi,
@@ -30,10 +33,12 @@ import {
   joinRoom,
   leaveRoom as leaveRoomRemote,
   resetRoomNumbers,
+  setRoomPrompt,
   setRoomRevealed,
   subscribeRoom,
   type RoomState,
 } from "@/lib/number-room";
+import { DEFAULT_NUMBER_ROOM_PROMPTS } from "@/data/words";
 import { fireFestiveConfetti } from "@/lib/confetti";
 
 function getOrCreatePlayerId(): string {
@@ -86,6 +91,8 @@ function NumberRoomInner() {
   const [hideMyNumber, setHideMyNumber] = useState(false);
   const [showQr, setShowQr] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [editingPrompt, setEditingPrompt] = useState(false);
+  const [customTopicInput, setCustomTopicInput] = useState("");
   const rollIntervalRef = useRef<number | null>(null);
 
   const enterRoom = (code: string, initial: RoomState) => {
@@ -241,6 +248,46 @@ function NumberRoomInner() {
       if (next) fireFestiveConfetti();
     } catch (err) {
       setError(err instanceof Error ? err.message : "เปิด/ซ่อนเฉลยไม่สำเร็จ");
+    }
+  };
+
+  const handleRandomPrompt = async () => {
+    if (!room || DEFAULT_NUMBER_ROOM_PROMPTS.length === 0) return;
+    setError(null);
+    const currentTopic = room.prompt?.topic;
+    const candidates = DEFAULT_NUMBER_ROOM_PROMPTS.filter(
+      (p) => p.topic !== currentTopic
+    );
+    const pool =
+      candidates.length > 0 ? candidates : DEFAULT_NUMBER_ROOM_PROMPTS;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    try {
+      await setRoomPrompt(room.code, {
+        topic: picked.topic,
+        lowLabel: picked.lowLabel,
+        highLabel: picked.highLabel,
+      });
+      setEditingPrompt(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "สุ่มโจทย์ไม่สำเร็จ");
+    }
+  };
+
+  const handleSaveCustomPrompt = async () => {
+    if (!room) return;
+    const topic = customTopicInput.trim();
+    if (!topic) return;
+    setError(null);
+    try {
+      await setRoomPrompt(room.code, {
+        topic,
+        lowLabel: "1 = น้อยสุด",
+        highLabel: "100 = มากสุด",
+      });
+      setCustomTopicInput("");
+      setEditingPrompt(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "บันทึกโจทย์ไม่สำเร็จ");
     }
   };
 
@@ -485,6 +532,81 @@ function NumberRoomInner() {
                 </motion.div>
               )}
             </AnimatePresence>
+          </GlassCard>
+
+          {/* Synced Round Prompt */}
+          <GlassCard className="space-y-3 border-[#7DD3FC]/25">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#7DD3FC]">
+                <MessageSquareQuote className="h-3.5 w-3.5" />
+                <span>โจทย์รอบนี้ (1 → 100)</span>
+              </span>
+              {isHost && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setEditingPrompt((v) => !v)}
+                    className="inline-flex h-8 items-center gap-1 rounded-full border border-white/[0.08] bg-[#161820] px-2.5 text-[11px] font-medium text-zinc-300 active:scale-95 cursor-pointer"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    <span>พิมพ์เอง</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRandomPrompt}
+                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[#7DD3FC] px-3 text-[11px] font-semibold text-zinc-950 active:scale-95 cursor-pointer"
+                  >
+                    <Shuffle className="h-3 w-3" />
+                    <span>สุ่มโจทย์</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {editingPrompt && isHost && (
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customTopicInput}
+                  onChange={(e) => setCustomTopicInput(e.target.value)}
+                  onKeyDown={(e) =>
+                    e.key === "Enter" && handleSaveCustomPrompt()
+                  }
+                  placeholder="พิมพ์โจทย์ที่ต้องการ เช่น เมนูที่ชอบ..."
+                  className="h-10 flex-1 rounded-xl border border-white/12 bg-white/5 px-3 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-[#7DD3FC]/60 focus:outline-none"
+                />
+                <TactileButton
+                  variant="emerald"
+                  size="sm"
+                  onClick={handleSaveCustomPrompt}
+                  className="h-10 px-3 text-xs"
+                >
+                  ใช้โจทย์นี้
+                </TactileButton>
+              </div>
+            )}
+
+            {room.prompt ? (
+              <div className="space-y-2">
+                <div className="text-base font-bold leading-snug text-zinc-50">
+                  {room.prompt.topic}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 font-medium text-rose-300">
+                    {room.prompt.lowLabel}
+                  </span>
+                  <span className="rounded-full bg-[#86EFAC]/15 px-2.5 py-0.5 font-medium text-[#86EFAC]">
+                    {room.prompt.highLabel}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-zinc-400">
+                {isHost
+                  ? "กด \"สุ่มโจทย์\" ด้านบนเพื่อตั้งโจทย์ให้ทุกคนในห้อง"
+                  : "รอ Host สุ่มโจทย์รอบนี้..."}
+              </p>
+            )}
           </GlassCard>
 
           {/* My Number Card */}
