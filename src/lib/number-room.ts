@@ -1,6 +1,7 @@
 import {
   deleteField,
   doc,
+  getDocFromServer,
   getDoc,
   onSnapshot,
   runTransaction,
@@ -457,6 +458,32 @@ export async function setRoomPrompt(
     if (!local) throw new Error("ไม่พบห้องนี้แล้ว");
     writeLocalRoom({ ...local, prompt, updatedAt: Date.now() });
   });
+}
+
+/**
+ * Fetches the latest room state directly from the server (bypassing cache),
+ * used when a mobile browser wakes up from background / sleep.
+ */
+export async function fetchRoomLatest(code: string): Promise<RoomState | null> {
+  const db = getDb();
+  if (db) {
+    const ref = doc(db, "rooms", code);
+    try {
+      const snap = await getDocFromServer(ref);
+      return snap.exists() ? (snap.data() as RoomState) : null;
+    } catch {
+      const snap = await getDoc(ref);
+      return snap.exists() ? (snap.data() as RoomState) : null;
+    }
+  }
+  return readLocalRoom(code);
+}
+
+export async function kickPlayerFromRoom(
+  code: string,
+  targetPlayerId: string
+): Promise<void> {
+  await leaveRoom(code, targetPlayerId);
 }
 
 export function subscribeRoom(

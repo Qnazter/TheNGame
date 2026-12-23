@@ -2,7 +2,6 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
 import { QRCodeSVG } from "qrcode.react";
 import {
   Check,
@@ -15,12 +14,14 @@ import {
   LogOut,
   MessageSquareQuote,
   QrCode,
+  RefreshCw,
   RotateCcw,
   Shuffle,
   Sparkles,
   Users,
   Wifi,
   WifiOff,
+  X,
 } from "lucide-react";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { GlassCard } from "@/components/ui/GlassCard";
@@ -30,7 +31,9 @@ import { isFirebaseConfigured } from "@/lib/firebase";
 import {
   createRoom,
   drawUniqueNumber,
+  fetchRoomLatest,
   joinRoom,
+  kickPlayerFromRoom,
   leaveRoom as leaveRoomRemote,
   resetRoomNumbers,
   setRoomPrompt,
@@ -44,12 +47,23 @@ import { fireFestiveConfetti } from "@/lib/confetti";
 function getOrCreatePlayerId(): string {
   if (typeof window === "undefined") return "server";
   const key = "then-game:player-id";
-  let existing = window.sessionStorage.getItem(key);
-  if (!existing) {
-    existing = `u-${Math.random().toString(36).slice(2, 10)}`;
-    window.sessionStorage.setItem(key, existing);
+  try {
+    let existing = window.localStorage.getItem(key);
+    if (!existing) {
+      existing =
+        window.sessionStorage.getItem(key) ??
+        `u-${Math.random().toString(36).slice(2, 10)}`;
+      window.localStorage.setItem(key, existing);
+    }
+    return existing;
+  } catch {
+    let existing = window.sessionStorage.getItem(key);
+    if (!existing) {
+      existing = `u-${Math.random().toString(36).slice(2, 10)}`;
+      window.sessionStorage.setItem(key, existing);
+    }
+    return existing;
   }
-  return existing;
 }
 
 const ACTIVE_ROOM_KEY = "then-game:active-room";
@@ -93,6 +107,7 @@ function NumberRoomInner() {
   const [copied, setCopied] = useState(false);
   const [editingPrompt, setEditingPrompt] = useState(false);
   const [customTopicInput, setCustomTopicInput] = useState("");
+  const [isSyncing, setIsSyncing] = useState(false);
   const rollIntervalRef = useRef<number | null>(null);
 
   const enterRoom = (code: string, initial: RoomState) => {
@@ -146,7 +161,35 @@ function NumberRoomInner() {
         setError(`การเชื่อมต่อห้องมีปัญหา: ${err.message}`);
       }
     );
-    return () => unsub();
+
+    // Resync directly from server when mobile wakes from lock/background or regains network
+    const resyncFromServer = () => {
+      if (document.visibilityState === "hidden") return;
+      if (activeRoomRef.current !== code) return;
+      void fetchRoomLatest(code)
+        .then((latest) => {
+          if (activeRoomRef.current !== code) return;
+          if (!latest) {
+            kick(`ห้อง ${code} ถูกปิดหรือไม่มีอยู่แล้ว`);
+            return;
+          }
+          if (!latest.players[playerId]) {
+            kick(`คุณไม่ได้อยู่ในห้อง ${code} แล้ว กรุณาเข้าร่วมใหม่`);
+            return;
+          }
+          setRoom(latest);
+        })
+        .catch(() => {});
+    };
+
+    document.addEventListener("visibilitychange", resyncFromServer);
+    window.addEventListener("online", resyncFromServer);
+
+    return () => {
+      unsub();
+      document.removeEventListener("visibilitychange", resyncFromServer);
+      window.removeEventListener("online", resyncFromServer);
+    };
   }, [activeRoomCode, playerId]);
 
   useEffect(() => {
@@ -215,6 +258,18 @@ function NumberRoomInner() {
         rollIntervalRef.current = null;
       }
       setRollingDisplay(assigned);
+      // Immediately reflect the drawn number in local room state so it never
+      // flashes back to "สุ่มเลขเลย!" if onSnapshot takes a moment to arrive.
+      setRoom((prev) => {
+        if (!prev || !prev.players[playerId]) return prev;
+        return {
+          ...prev,
+          players: {
+            ...prev.players,
+            [playerId]: { ...prev.players[playerId], number: assigned },
+          },
+        };
+      });
       fireFestiveConfetti();
     } catch (err) {
       if (rollIntervalRef.current) {
@@ -229,30 +284,36 @@ function NumberRoomInner() {
   };
 
   const handleResetAll = async () => {
-    if (!room) return;
+    if (!room || isSyncing) return;
     setError(null);
     setRollingDisplay(null);
+    setIsSyncing(true);
     try {
       await resetRoomNumbers(room.code);
     } catch (err) {
       setError(err instanceof Error ? err.message : "รีเซ็ตเลขไม่สำเร็จ");
+    } finally {
+      setIsSyncing(false);
     }
   };
 
   const handleToggleReveal = async () => {
-    if (!room) return;
+    if (!room || isSyncing) return;
     setError(null);
     const next = !room.revealed;
+    setIsSyncing(true);
     try {
       await setRoomRevealed(room.code, next);
       if (next) fireFestiveConfetti();
     } catch (err) {
       setError(err instanceof Error ? err.message : "เปิด/ซ่อนเฉลยไม่สำเร็จ");
+    } finally {
+      setIsSyncing(false);
     }
   };
 
   const handleRandomPrompt = async () => {
-    if (!room || DEFAULT_NUMBER_ROOM_PROMPTS.length === 0) return;
+    if (!room || isSyncing || DEFAULT_NUMBER_ROOM_PROMPTS.length === 0) return;
     setError(null);
     const currentTopic = room.prompt?.topic;
     const candidates = DEFAULT_NUMBER_ROOM_PROMPTS.filter(
@@ -261,33 +322,68 @@ function NumberRoomInner() {
     const pool =
       candidates.length > 0 ? candidates : DEFAULT_NUMBER_ROOM_PROMPTS;
     const picked = pool[Math.floor(Math.random() * pool.length)];
+    const nextPrompt = {
+      topic: picked.topic,
+      lowLabel: picked.lowLabel,
+      highLabel: picked.highLabel,
+    };
+    setIsSyncing(true);
+    setRoom((prev) => (prev ? { ...prev, prompt: nextPrompt } : prev));
     try {
-      await setRoomPrompt(room.code, {
-        topic: picked.topic,
-        lowLabel: picked.lowLabel,
-        highLabel: picked.highLabel,
-      });
+      await setRoomPrompt(room.code, nextPrompt);
       setEditingPrompt(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "สุ่มโจทย์ไม่สำเร็จ");
+    } finally {
+      setIsSyncing(false);
     }
   };
 
   const handleSaveCustomPrompt = async () => {
-    if (!room) return;
+    if (!room || isSyncing) return;
     const topic = customTopicInput.trim();
     if (!topic) return;
     setError(null);
+    const nextPrompt = {
+      topic,
+      lowLabel: "1 = น้อยสุด",
+      highLabel: "100 = มากสุด",
+    };
+    setIsSyncing(true);
+    setRoom((prev) => (prev ? { ...prev, prompt: nextPrompt } : prev));
     try {
-      await setRoomPrompt(room.code, {
-        topic,
-        lowLabel: "1 = น้อยสุด",
-        highLabel: "100 = มากสุด",
-      });
+      await setRoomPrompt(room.code, nextPrompt);
       setCustomTopicInput("");
       setEditingPrompt(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "บันทึกโจทย์ไม่สำเร็จ");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleManualSync = async () => {
+    if (!room || isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const latest = await fetchRoomLatest(room.code);
+      if (latest) setRoom(latest);
+    } catch {
+      // Ignore transient refresh errors
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleKickPlayer = async (targetId: string) => {
+    if (!room || isSyncing || targetId === playerId) return;
+    setIsSyncing(true);
+    try {
+      await kickPlayerFromRoom(room.code, targetId);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "ลบผู้เล่นไม่สำเร็จ");
+    } finally {
+      setIsSyncing(false);
     }
   };
 
@@ -515,23 +611,14 @@ function NumberRoomInner() {
               </div>
             </div>
 
-            <AnimatePresence>
-              {showQr && joinUrl && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="overflow-hidden"
-                >
-                  <div className="flex flex-col items-center gap-2 rounded-2xl border border-white/10 bg-white p-4 text-zinc-900">
-                    <QRCodeSVG value={joinUrl} size={156} />
-                    <p className="text-[11px] font-medium text-zinc-600">
-                      ให้เพื่อนสแกนเพื่อเข้าห้อง {room.code}
-                    </p>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {showQr && joinUrl && (
+              <div className="flex flex-col items-center gap-2 rounded-2xl border border-white/10 bg-white p-4 text-zinc-900">
+                <QRCodeSVG value={joinUrl} size={156} />
+                <p className="text-[11px] font-medium text-zinc-600">
+                  ให้เพื่อนสแกนเพื่อเข้าห้อง {room.code}
+                </p>
+              </div>
+            )}
           </GlassCard>
 
           {/* Synced Round Prompt */}
@@ -541,26 +628,43 @@ function NumberRoomInner() {
                 <MessageSquareQuote className="h-3.5 w-3.5" />
                 <span>โจทย์รอบนี้ (1 → 100)</span>
               </span>
-              {isHost && (
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5">
+                {isHost ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isSyncing}
+                      onClick={() => setEditingPrompt((v) => !v)}
+                      className="inline-flex h-8 items-center gap-1 rounded-full border border-white/[0.08] bg-[#161820] px-2.5 text-[11px] font-medium text-zinc-300 active:scale-95 cursor-pointer disabled:opacity-40"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      <span>พิมพ์เอง</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSyncing}
+                      onClick={handleRandomPrompt}
+                      className="inline-flex h-8 items-center gap-1 rounded-full bg-[#7DD3FC] px-3 text-[11px] font-semibold text-zinc-950 active:scale-95 cursor-pointer disabled:opacity-40"
+                    >
+                      <Shuffle className="h-3 w-3" />
+                      <span>สุ่มโจทย์</span>
+                    </button>
+                  </>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => setEditingPrompt((v) => !v)}
-                    className="inline-flex h-8 items-center gap-1 rounded-full border border-white/[0.08] bg-[#161820] px-2.5 text-[11px] font-medium text-zinc-300 active:scale-95 cursor-pointer"
+                    disabled={isSyncing}
+                    onClick={handleManualSync}
+                    className="inline-flex h-8 items-center gap-1 rounded-full border border-white/[0.08] bg-[#161820] px-2.5 text-[11px] font-medium text-zinc-300 active:scale-95 cursor-pointer disabled:opacity-40"
+                    aria-label="ซิงก์โจทย์ล่าสุด"
                   >
-                    <Edit3 className="h-3 w-3" />
-                    <span>พิมพ์เอง</span>
+                    <RefreshCw
+                      className={`h-3 w-3 ${isSyncing ? "animate-spin" : ""}`}
+                    />
+                    <span>รีเฟรช</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleRandomPrompt}
-                    className="inline-flex h-8 items-center gap-1 rounded-full bg-[#7DD3FC] px-3 text-[11px] font-semibold text-zinc-950 active:scale-95 cursor-pointer"
-                  >
-                    <Shuffle className="h-3 w-3" />
-                    <span>สุ่มโจทย์</span>
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {editingPrompt && isHost && (
@@ -623,14 +727,9 @@ function NumberRoomInner() {
 
             {displayedNumber !== null ? (
               <div className="space-y-3">
-                <motion.div
-                  key={displayedNumber}
-                  initial={{ scale: 0.9 }}
-                  animate={{ scale: 1 }}
-                  className="font-mono text-7xl font-bold tracking-tight text-zinc-50"
-                >
+                <div className="font-mono text-7xl font-bold tracking-tight text-zinc-50">
                   {hideMyNumber && !isRolling ? "••" : displayedNumber}
-                </motion.div>
+                </div>
                 {!isRolling && (
                   <button
                     onClick={() => setHideMyNumber((h) => !h)}
@@ -681,6 +780,7 @@ function NumberRoomInner() {
               <TactileButton
                 variant={room.revealed ? "secondary" : "primary"}
                 size="md"
+                disabled={isSyncing}
                 onClick={handleToggleReveal}
               >
                 <Sparkles className="h-4 w-4" />
@@ -691,6 +791,7 @@ function NumberRoomInner() {
               <TactileButton
                 variant="secondary"
                 size="md"
+                disabled={isSyncing}
                 onClick={handleResetAll}
               >
                 <RotateCcw className="h-4 w-4" />
@@ -725,21 +826,34 @@ function NumberRoomInner() {
                       <span className="text-[11px] text-zinc-500">(คุณ)</span>
                     )}
                   </div>
-                  {room.revealed ? (
-                    <span className="font-mono text-base font-bold text-emerald-300">
-                      {p.number ?? "-"}
-                    </span>
-                  ) : (
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-xs ${
-                        p.number !== null
-                          ? "bg-emerald-500/15 text-emerald-300"
-                          : "bg-white/8 text-zinc-500"
-                      }`}
-                    >
-                      {p.number !== null ? "สุ่มแล้ว" : "รอสุ่ม"}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {room.revealed ? (
+                      <span className="font-mono text-base font-bold text-emerald-300">
+                        {p.number ?? "-"}
+                      </span>
+                    ) : (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs ${
+                          p.number !== null
+                            ? "bg-emerald-500/15 text-emerald-300"
+                            : "bg-white/8 text-zinc-500"
+                        }`}
+                      >
+                        {p.number !== null ? "สุ่มแล้ว" : "รอสุ่ม"}
+                      </span>
+                    )}
+                    {isHost && p.id !== playerId && (
+                      <button
+                        type="button"
+                        disabled={isSyncing}
+                        onClick={() => handleKickPlayer(p.id)}
+                        aria-label={`ลบ ${p.name} ออกจากห้อง`}
+                        className="flex h-6 w-6 items-center justify-center rounded-full text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300 cursor-pointer disabled:opacity-40"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
